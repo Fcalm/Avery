@@ -1,3 +1,4 @@
+import { RecruitmentDeadline } from '../../domain/job-validity';
 import { createHash } from 'node:crypto';
 import { AsRecord, CheckResponse, ParseJson } from './adapters';
 import { AtsError, type AtsAdapter, type AtsSource, type CollectionContinuation, type NormalizedJob, type ProbeResult, type PublicTransport, type SourceResult } from './types';
@@ -41,11 +42,12 @@ function Normalize(source: AtsSource, probe: ProbeResult, row: Record<string, un
   }
   fieldIssues.updatedAt = 'source_missing';
   const publishedAt = Text(detail.publishDate ?? row.publishDate);
-  const endDate = Text(detail.endDate ?? row.endDate);
+  const deadline = RecruitmentDeadline(detail.endDate ?? row.endDate);
+  const longTerm = detail.longTermRelease === 1;
   // canDelivery 在列表中可能只表示需登录；详情显示投递按钮且截止时间有效才认定可投递。
   const status = detail.showDeliverButton === 0 ? 'closed' : detail.showDeliverButton !== 1 ? 'unknown'
-    : detail.longTermRelease === 1 ? 'open' : endDate && Number.isFinite(Date.parse(endDate)) ? Date.parse(endDate) >= Date.parse(at) ? 'open' : 'closed' : 'unknown';
-  return { ...fields, id: `hotjob:${probe.tenant}:${id}`, sourceId: source.id, ats: 'hotjob', tenant: probe.tenant, atsJobId: id,
+    : deadline ? deadline > Date.parse(at) ? 'open' : 'closed' : longTerm ? 'open' : 'unknown';
+  return { ...fields, deadline, longTerm, id: `hotjob:${probe.tenant}:${id}`, sourceId: source.id, ats: 'hotjob', tenant: probe.tenant, atsJobId: id,
     company: Text(detail.company ?? row.company) ?? source.company, sourceUrl: source.url,
     applicationUrl: new URL(`posDetail.html?postId=${encodeURIComponent(id)}&postType=${probe.recruitType === 1 ? 'campus' : probe.recruitType === 2 ? 'society' : probe.recruitType === 12 ? 'intern' : 'overseas'}`, probe.recruitmentUrl).toString(),
     jobType: probe.recruitType === 1 ? 'campus_recruitment' : probe.recruitType === 12 ? 'intern' : 'social_recruitment',

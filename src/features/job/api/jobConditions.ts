@@ -5,7 +5,7 @@
  */
 import { ParseJobQuery, type JobQuery, type JobLibraryView } from '@avery/contracts';
 
-export type JobConditionKey = 'channel' | 'city' | 'jobSeekingType' | 'salary' | 'experience' | 'education' | 'companySize';
+export type JobConditionKey = 'channel' | 'city' | 'jobSeekingType' | 'salary' | 'score' | 'experience' | 'education' | 'companySize';
 
 export interface JobConditionOption {
   value: string;
@@ -37,6 +37,9 @@ export const JobConditionGroups: JobConditionGroup[] = [
     { value: 'any', label: '不限' }, { value: 'intern', label: '实习' },
     { value: 'campus_recruitment', label: '校招' }, { value: 'social_recruitment', label: '社招' },
   ] },
+  { key: 'score', label: '匹配分', options: [
+    { value: 'any', label: '不限' }, ...[60, 70, 80, 90].map(score => ({ value: String(score), label: score + ' 分及以上' })),
+  ] },
   { key: 'salary', label: '薪资', options: [
     { value: 'any', label: '不限' }, { value: '15k', label: '15k 以上' },
     { value: '25k', label: '25k 以上' }, { value: '35k', label: '35k 以上' }, { value: '50k', label: '50k 以上' },
@@ -61,13 +64,14 @@ export interface JobConditions {
   city: string;
   jobSeekingType: string;
   salary: string;
+  score: string;
   experience: string;
   education: string;
   companySize: string[];
 }
 
 export const DefaultJobConditions: JobConditions = {
-  keyword: '', channel: 'any', city: 'any', jobSeekingType: 'any', salary: 'any', experience: 'any', education: 'any', companySize: [],
+  keyword: '', channel: 'any', city: 'any', jobSeekingType: 'any', salary: 'any', score: 'any', experience: 'any', education: 'any', companySize: [],
 };
 
 export const JobConditionsStorageKey = 'avery.job-conditions.v1';
@@ -116,6 +120,7 @@ export function BuildJobLibraryQuery(conditions: JobConditions, view: JobLibrary
     keyword: conditions.keyword, channels: selected(conditions.channel), cities: selected(conditions.city),
     jobSeekingTypes: selected(conditions.jobSeekingType), experiences: selected(conditions.experience),
     educations: selected(conditions.education), companySizes: conditions.companySize,
+    ...(conditions.score && conditions.score !== 'any' ? { minMatchScore: Number(conditions.score) } : {}),
     ...(conditions.salary === 'any' ? {} : { minMonthlySalary: Number(conditions.salary.replace('k', '')) * 1000 }),
     view, sort, sortDirection, page, pageSize: 20,
   });
@@ -140,6 +145,7 @@ export function BuildCollectPrompt(conditions: JobConditions): string {
   const parts: string[] = [];
   if (conditions.keyword.trim()) parts.push(conditions.keyword.trim());
   for (const group of JobConditionGroups) {
+    if (group.key === 'score') continue;
     const selected = GetJobConditionValues(conditions[group.key]);
     if (group.key === 'city') parts.push(...selected);
     else for (const option of group.options) if (selected.includes(option.value)) parts.push(option.label);

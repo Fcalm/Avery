@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 const require = createRequire(import.meta.url);
-const { AtsPublicTransport } = require('../apps/backend/dist/electron/backend/ats/public-transport.js');
+const { AtsPublicTransport } = require('../apps/backend/dist/modules/jobs/adapters/ats/public-transport.js');
 const output = resolve(process.argv[2] ?? `artifacts/ats-investigation/${new Date().toISOString().replace(/[:.]/g, '-')}`);
 await mkdir(dirname(output), { recursive: true });
 await mkdir(output);

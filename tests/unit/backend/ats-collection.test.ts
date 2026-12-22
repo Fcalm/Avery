@@ -2,13 +2,13 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { BeisenCareerAdapter, DetectAts, MokaPublicAdapter } from '../../../apps/backend/src/electron/backend/ats/adapters';
-import { ApplySnapshot, AtsFactStore, AtsSourceRunner, CreateSource } from '../../../apps/backend/src/electron/backend/ats/source-runner';
-import { AtsCandidateMatcher } from '../../../apps/backend/src/electron/backend/ats/candidate-matcher';
-import { ParseLegacyList, ParseLegacyDetail } from '../../../apps/backend/src/electron/backend/ats/beisen-legacy';
-import { DiscoverMokaRecruitment, ParseMokaRecruitmentUrl } from '../../../apps/backend/src/electron/backend/ats/moka-discovery';
-import type { AtsSource, PublicTransport, SourceResult } from '../../../apps/backend/src/electron/backend/ats/types';
-import { JobCollectionService } from '../../../apps/backend/src/electron/backend/job-collection-service';
+import { BeisenCareerAdapter, DetectAts, MokaPublicAdapter } from '../../../apps/backend/src/modules/jobs/adapters/ats/adapters';
+import { ApplySnapshot, AtsFactStore, AtsSourceRunner, CreateSource } from '../../../apps/backend/src/modules/jobs/adapters/ats/source-runner';
+import { AtsCandidateMatcher } from '../../../apps/backend/src/modules/jobs/adapters/ats/candidate-matcher';
+import { ParseLegacyList, ParseLegacyDetail } from '../../../apps/backend/src/modules/jobs/adapters/ats/beisen-legacy';
+import { DiscoverMokaRecruitment, ParseMokaRecruitmentUrl } from '../../../apps/backend/src/modules/jobs/adapters/ats/moka-discovery';
+import type { AtsSource, PublicTransport, SourceResult } from '../../../apps/backend/src/modules/jobs/adapters/ats/types';
+import { JobCollectionService } from '../../../apps/backend/src/modules/jobs/adapters/job-collection-service';
 import type { BrowserAutomationPort } from '../../../packages/agent-sdk/src';
 
 const source = CreateSource({ url: 'https://example.zhiye.com/', company: '甲企业', maxPages: 5 });
@@ -21,10 +21,23 @@ function Transport(pages: unknown[] = [{ Code: 200, Data: [BeisenRow(1)], Count:
 async function Run(transport: PublicTransport, item: AtsSource = source) { return new AtsSourceRunner(transport).Run(item); }
 
 describe('ATS public source adapters', () => {
+  it('北森按官网类别生成可投递详情链接，区分占位时间、长期与精确截止时间', async () => {
+    const jobs = [
+      { ...BeisenRow(1), CategoryId: '2', Category: '校园招聘', EndTimeInt: 0, EndTime: '0001-01-01T00:00:00' },
+      { ...BeisenRow(2), CategoryId: '3', Category: '实习生招聘', Kind: '全职', Channel4IsLong: true },
+      { ...BeisenRow(3), CategoryId: '1', Category: '社会招聘', EndTimeInt: 1800000000000 },
+    ];
+    const result = await Run(Transport([{ Data: jobs, Count: jobs.length }]));
+    expect(result.jobs.map(j => new URL(j.applicationUrl).pathname)).toEqual(['/campus/detail', '/intern/detail', '/social/detail']);
+    expect(result.jobs[0].deadline).toBeUndefined();
+    expect(result.jobs[1]).toMatchObject({ longTerm: true, jobType: 'intern' });
+    expect(result.jobs[2].deadline).toBe(1800000000000);
+  });
   it('Moka 官网唯一入口及自定义路径特征识别，来源与申请链接分别保留', async () => {
     const item = CreateSource({ company: '乙企业', url: 'https://careers.example.com/' });
-    const transport: PublicTransport = { Request: vi.fn(async (url) => ({ url, status: 200, body: url.includes('api.mokahr.com') ? JSON.stringify({ jobs: [{ id: '1', title: '研发', status: 'open', locations: [], description: '研发系统' }], total: 1 }) : '<a href="https://app.mokahr.com/social-recruitment/company/100#/jobs">加入我们</a>' })) };
+    const transport: PublicTransport = { Request: vi.fn(async (url) => ({ url, status: 200, body: url.includes('api.mokahr.com') ? JSON.stringify({ jobs: [{ id: '1', title: '研发', status: 'open', minExperience:null, maxExperience:null, locations: [], description: '研发系统' }], total: 1 }) : '<a href="https://app.mokahr.com/social-recruitment/company/100#/jobs">加入我们</a>' })) };
     const run = await Run(transport, item);
+    expect(run.jobs[0].experience).toBeUndefined();
     expect(run).toMatchObject({ ats: 'moka', health: 'healthy', jobs: [{ sourceUrl: item.url, applicationUrl: 'https://app.mokahr.com/social-recruitment/company/100#/job/1', fieldIssues: { locations: 'source_empty', requirements: 'source_missing', updatedAt: 'source_missing' } }] });
     expect(DiscoverMokaRecruitment('<script src="https://static.mokahr.com/app.js"></script>', 'https://careers.example.com/campus-recruitment/c/100')).toMatchObject({ orgId: 'c', siteId: '100', mode: 'campus' });
   });

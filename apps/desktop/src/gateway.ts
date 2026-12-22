@@ -114,7 +114,7 @@ async function ResolveConversationTitle(backendHost: SettingsReader, sessionId: 
   return conversation?.title ?? 'Avery 任务';
 }
 
-/** 系统能力通道：文本复制、固定服务商链接、工作空间目录与开机自启；均校验请求来源。 */
+/** 系统能力通道：文本复制、外部网页、工作空间目录与开机自启；均校验请求来源。 */
 export function RegisterGeneralControls({ webContentsGetter, workspacePath, ipcMainApi = ipcMain, mimoAccount }: { webContentsGetter: () => BrowserWindow | undefined; workspacePath: string; ipcMainApi?: IpcMainPort; mimoAccount?: Pick<MimoAccountService, 'ReadUsage' | 'OpenLogin' | 'Disconnect'> }): void {
   const clipboardLimiter = CreateGatewayLimiter();
   // 账户登录和会话读取只向可信主窗口开放，无参数接口不接收 Cookie、URL 或请求头。
@@ -154,6 +154,20 @@ export function RegisterGeneralControls({ webContentsGetter, workspacePath, ipcM
     } catch {
       return { ok: false, error: { code: 'INTERNAL_ERROR', message: '无法打开系统浏览器，请稍后重试。', retryable: true } };
     }
+  });
+  // 岗位链接来自岗位库，只有主窗口可请求打开普通网页，避免触发文件或系统协议。
+  ipcMainApi.handle('app:open-job-link', async (event, ...args: unknown[]): Promise<ResultEnvelope> => {
+    const window = webContentsGetter();
+    if (!ValidateSender(event, webContentsGetter) || !window || event.senderFrame !== window.webContents.mainFrame) {
+      return { ok: false, error: { code: 'PERMISSION_DENIED', message: '岗位链接请求来源无效。', retryable: false } };
+    }
+    const [input] = args;
+    const value = args.length === 1 && typeof input === 'string' && input.length <= 2048 ? input.trim() : '';
+    const url = /^https?:\/\//i.test(value) ? URL.parse(value) : null;
+    if (!url || url.username || url.password) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '岗位链接无效，请编辑岗位并填写完整的 HTTP 或 HTTPS 地址。', retryable: false } };
+    if (!clipboardLimiter.Allow(`${event.sender.id}:job-link`)) return { ok: false, error: { code: 'WORKSPACE_BUSY', message: '打开链接过于频繁，请稍后重试。', retryable: true } };
+    try { await shell.openExternal(url.href); return { ok: true, data: true }; }
+    catch { return { ok: false, error: { code: 'INTERNAL_ERROR', message: '无法打开系统浏览器，请稍后重试。', retryable: true } }; }
   });
   // 网页剪贴板权限默认拒绝；只向可信应用窗口开放有界的纯文本写入，不开放读取或任意格式。
   ipcMainApi.handle('app:write-clipboard-text', (event, ...args: unknown[]): ResultEnvelope => {

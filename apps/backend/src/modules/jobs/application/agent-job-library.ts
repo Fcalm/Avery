@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type { JobLibraryPort } from '@avery/agent-sdk';
 import { JobLibraryReadLimits } from '@avery/agent-sdk';
 import { ParseJobQuery, type JobQueryInput, type JobQueryResult } from '@avery/contracts';
-import type { JobLibraryCollectionService, JobLibraryCollectionOptions } from './job-library-collection-service';
+import type { JobLibraryCollectionService } from './job-library-collection-service';
+import type { JobLibraryCollectionOptions } from './job-collection-ports';
 
 function Invalid(message: string): Error { return Object.assign(new Error(message), { code: 'INVALID_TOOL_ARGUMENTS' }); }
 /** 截断UTF-16字符串时保留完整字符，避免把emoji等字符拆到两次工具回执中。 */
@@ -11,7 +12,7 @@ function Prefix(text: string, length: number): string {
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
 }
 
-/** Agent和页面共享采集服务，浏览器执行器按调用冻结；不重置正在运行的Agent/Cron授权。 */
+/** Agent和页面共享采集服务，浏览器执行器按调用冻结；按各自运行范围保留浏览器和引用。 */
 export function CreateAgentJobLibrary(input: {
   collection: JobLibraryCollectionService;
   collectBoss: JobLibraryCollectionOptions['collectBoss'];
@@ -19,10 +20,12 @@ export function CreateAgentJobLibrary(input: {
   query: (query: JobQueryInput) => Promise<JobQueryResult>;
 }): JobLibraryPort {
   return {
+    Evaluate: (args) => input.collection.EvaluateJobs(args),
     async Collect({ request, idempotencyKey, signal, deadline, reconcileOnly }) {
       const task = await input.collection.CollectAndWait(request, { idempotencyKey, signal, deadline, reconcileOnly, collectBoss: input.collectBoss, withBrowser: input.withBrowser });
       if (task.status === 'running') throw new Error('Job collection did not settle.');
       return {
+        destination: task.destination, uncertain: task.uncertain, filtered: task.filtered, skippedLibrary: task.skippedLibrary,
         taskId: task.taskId, status: task.status, requestedCount: task.request.targetCount,
         ...(task.discovery ? { discovery: task.discovery } : {}),
         collected: task.collected, inserted: task.inserted, existing: task.existing, failedWrites: task.failedWrites,
@@ -34,13 +37,14 @@ export function CreateAgentJobLibrary(input: {
         sources: task.sources.slice(0, 20).map(({ sourceId, company, status, received, error }) => ({ sourceId, company, status, received, ...(error ? { error } : {}) })),
       };
     },
-    async Read({ jobId, channel, keyword, maxResults = JobLibraryReadLimits.defaultCount, cursor, detailLevel = jobId ? 'detail' : 'brief', ...filters }) {
+    async Read({ taskId, jobId, channel, keyword, maxResults = JobLibraryReadLimits.defaultCount, cursor, detailLevel = jobId ? 'detail' : 'brief', ...filters }) {
+      if (taskId && (channel || keyword || Object.keys(filters).length)) throw Invalid('Read a candidate task without library filters.');
       if (jobId && (channel || keyword || Object.keys(filters).length)) throw Invalid('Read one jobId separately from list filters.');
       if (!['count', 'brief', 'summary', 'detail'].includes(detailLevel) || (detailLevel === 'detail' && !jobId) || (jobId && detailLevel !== 'detail')) throw Invalid('detail requires jobId; count, brief and summary use list filters.');
       if (detailLevel === 'count' && cursor) throw Invalid('count does not accept a cursor.');
       if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > JobLibraryReadLimits.maxCount) throw Invalid(`maxResults must be from 1 to ${JobLibraryReadLimits.maxCount}.`);
       const query = ParseJobQuery({ ...filters, ...(jobId ? { jobId } : {}), keyword, channels: channel ? [channel] : [], pageSize: jobId || detailLevel === 'count' ? 1 : maxResults });
-      const hash = createHash('sha256').update(JSON.stringify([query, detailLevel, maxResults])).digest('hex');
+      const hash = createHash('sha256').update(JSON.stringify([query, detailLevel, maxResults, taskId])).digest('hex');
       let offset = 0, contentHash: string | undefined;
       if (cursor) {
         try {
@@ -50,7 +54,12 @@ export function CreateAgentJobLibrary(input: {
           if (!jobId) query.page = Math.floor(offset / maxResults) + 1;
         } catch { throw Invalid('The cursor is invalid or belongs to different filters. Keep the original filters, detailLevel and maxResults.'); }
       }
-      const result = await input.query(query);
+      const pool = taskId ? await input.collection.QueryCandidates({ taskId, jobId, page: query.page, pageSize: query.pageSize }) : undefined;
+      const result = pool ? { ...pool, items: pool.items.map(entry => entry.job) } : await input.query(query);
+      const evidence = new Map(pool?.items.map(entry => [entry.job.id, {
+        validity: entry.validity, reason: entry.reason, deadline: entry.job.deadline, collectedAt: entry.collectedAt,
+        platform: entry.platform, sourceStatus: entry.sourceStatus, publishedAt: entry.publishedAt,
+      }]));
       if (detailLevel === 'count') return { mode: 'count', total: result.total, items: [], hasMore: false, nextCursor: null, truncated: false };
       // UI查询会将越界页收敛到末页，Agent游标则返回空页，避免删除数据后重复读取末页。
       const rows = result.page === query.page ? result.items.slice(jobId ? 0 : offset % maxResults) : [];
@@ -65,7 +74,7 @@ export function CreateAgentJobLibrary(input: {
         };
         const tracking = job as typeof job & { contactStatus?: string; applicationStatuses?: string[] };
         const brief = {
-          jobId: job.id, title: Text('title', job.title, 200), company: Text('company', job.company, 120), channel: job.channel,
+          ...evidence.get(job.id), ...(job.assessment ? { assessment: job.assessment } : {}), jobId: job.id, title: Text('title', job.title, 200), company: Text('company', job.company, 120), channel: job.channel,
           city: Text('city', job.city, 100), salary: Text('salary', job.salary, 60),
           experience: Text('experience', job.experience, 100), education: Text('education', job.education, 100), jobSeekingType: job.jobSeekingType,
         };
@@ -80,7 +89,7 @@ export function CreateAgentJobLibrary(input: {
             nextOffset = offset + part.length;
             detail = { jd: part, jdOffset: offset, jdTotalChars: jd.length };
             if (nextOffset < jd.length) truncatedFields.push('jd');
-          } else detail = { jd: Text('jd', jd, JobLibraryReadLimits.summaryJdChars) };
+          } else detail = { jd: Text('jd', jd, taskId ? 2400 : JobLibraryReadLimits.summaryJdChars) };
           detail = { ...detail, url: Text('url', job.url, 2048), companySize: Text('companySize', job.companySize, 100),
             contactStatus: Text('contactStatus', tracking.contactStatus ?? 'not_contacted', 100), applicationStatuses: (tracking.applicationStatuses ?? []).slice(0, 20).map((value) => Text('applicationStatuses', value, 100)) };
         }
@@ -102,7 +111,7 @@ export function CreateAgentJobLibrary(input: {
         if (!jobId) nextOffset++;
       }
       const hasMore = items.length > 0 && (jobId ? nextOffset < Number(items[0].jdTotalChars) : nextOffset < result.total);
-      return { mode: jobId ? 'detail' : 'list', detailLevel, items, total: result.total, hasMore,
+      return { ...(pool ? { progress: pool.progress, taskId } : {}), mode: jobId ? 'detail' : 'list', detailLevel, items, total: result.total, hasMore,
         remaining: jobId ? Math.max(0, Number(items[0]?.jdTotalChars ?? 0) - nextOffset) : Math.max(0, result.total - nextOffset),
         nextCursor: hasMore ? Buffer.from(JSON.stringify({ hash, offset: nextOffset, ...(jobId ? { contentHash: detailHash } : {}) })).toString('base64url') : null,
         truncated: items.some((job) => (job.truncatedFields as string[]).length > 0) || items.length < rows.length };

@@ -3,7 +3,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import assert from 'node:assert/strict';
 const require = createRequire(import.meta.url);
-const { AtsSourceRunner, AtsFactStore, CreateSource } = require('../apps/backend/dist/electron/backend/ats/source-runner.js');
+const { AtsSourceRunner, AtsFactStore, CreateSource } = require('../apps/backend/dist/modules/jobs/adapters/ats/source-runner.js');
 const output = resolve(process.argv[2] ?? `artifacts/ats-custom-domains/${new Date().toISOString().replace(/[:.]/g, '-')}`);
 await mkdir(dirname(output), { recursive: true });
 await mkdir(output);

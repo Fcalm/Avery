@@ -263,7 +263,7 @@ describe('agent-modules-defaults', () => {
     }
   });
 
-  it('聊天只读11个工具，工作完整39个工具，两者注册表与场景白名单一致', () => {
+  it('聊天只读11个工具，工作完整40个工具，两者注册表与场景白名单一致', () => {
     const tools = CreateToolsModule(CreatePorts()).GetToolDefinitions();
     const names = tools.map((tool) => tool.definition.function.name);
 
@@ -280,7 +280,7 @@ describe('agent-modules-defaults', () => {
     expect(ApplicationScenarioPlaceholder.enabled).toBe(true);
     const applicationNames = CreateToolsModule(CreatePorts()).GetToolDefinitions('application').map((tool) => tool.definition.function.name);
     expect(new Set(applicationNames)).toEqual(new Set(ApplicationScenario.toolNames));
-    expect(applicationNames).toHaveLength(39);
+    expect(applicationNames).toHaveLength(40);
     expect(applicationNames).toContain('WriteTodo');
     for (const name of ['CreateTodo', 'UpdateTodo', 'DeleteTodo']) expect(applicationNames).not.toContain(name);
     expect(CreateToolsModule(CreatePorts()).GetToolDefinitions('application').find((tool) => tool.definition.function.name === 'ExportResumeFile')?.definition.function.description)
@@ -328,7 +328,7 @@ describe('agent-modules-defaults', () => {
   });
 
   // DeepSeek 只接受对象型参数 Schema，顶层缺失 type: object 的 oneOf 会被判为 type: null 并让整轮请求 400。
-  it('所有工具的参数 Schema 顶层都声明 type: object，SaveJob 仍保留二选一分支', () => {
+  it('所有工具的参数 Schema 顶层声明对象类型，SaveJob 只公开当前保存字段', () => {
     const tools = CreateToolsModule(CreatePorts());
     const definitions = [...tools.GetToolDefinitions(), ...tools.GetToolDefinitions('application')];
 
@@ -337,9 +337,9 @@ describe('agent-modules-defaults', () => {
       expect(tool.definition.function.parameters.type, tool.definition.function.name).toBe('object');
     }
     const saveJob = tools.GetToolDefinitions('application').find((tool) => tool.definition.function.name === 'SaveJob');
-    const branches = saveJob?.definition.function.parameters.oneOf as Array<{ required?: string[] }> | undefined;
-    expect(branches).toHaveLength(2);
-    expect(branches?.map((branch) => branch.required)).toEqual(expect.arrayContaining([['collectionId', 'candidateId'], ['jobId', 'company', 'title', 'url']]));
+    expect(saveJob?.definition.function.parameters.required).toEqual(['jobId', 'company', 'title', 'url']);
+    expect(saveJob?.definition.function.parameters.properties).not.toHaveProperty('collectionId');
+    expect(saveJob?.definition.function.parameters.properties).not.toHaveProperty('candidateId');
   });
 
   it('工具模块拒绝直接猜测未启用的网络工具名', async () => {
@@ -356,7 +356,7 @@ describe('agent-modules-defaults', () => {
     expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'TOOL_NOT_ALLOWED' });
   });
 
-  it('CollectJobs 使用页面相同条件直接入库，返回摘要、回执和实际数量，无需绑定简历', async () => {
+  it('CollectJobs 使用页面相同条件进入候选池，返回摘要、回执和实际数量，无需绑定简历', async () => {
     const collect = vi.fn(async () => ({ status: 'completed' as const, taskId: 'collection-1', requestedCount: 20, collected: 20, inserted: 15, existing: 5, failedWrites: 0, scanned: 20, skippedDeleted: 0, warnings: [], sources: [] }));
     const deadline = Date.now() + 10_000;
     const context = CreateToolContext({ scenarioId: 'application', deadline, boundResume: null, ports: { ...CreateToolContext().ports, jobLibrary: { Collect: collect, Read: vi.fn() } } });
@@ -366,32 +366,47 @@ describe('agent-modules-defaults', () => {
 
     expect(collect).toHaveBeenCalledWith(expect.objectContaining({ request: { channel: 'boss_zhipin', keyword: '产品经理', city: '佛山', targetCount: 20 }, idempotencyKey: expect.any(String), deadline, signal: expect.any(AbortSignal) }));
     expect(JSON.parse(result.content)).toMatchObject({ ok: true, taskId: 'collection-1', collected: 20, inserted: 15, existing: 5 });
-    expect(result.receipt?.resourceIds).toEqual(['jobs:library', 'collection-1']);
+    expect(result.receipt?.resourceIds).toEqual(['jobs:candidates', 'collection-1']);
   });
 
-  it('无人值守岗位采集缺少 BrowserTaskGrant 时暂停且不调用端口', async () => {
-    const collect = vi.fn();
+  it.each([
+    { channel: 'boss_zhipin', keyword: 'Agent', city: '佛山', targetCount: 10 },
+    { channel: 'campus_aggregator', keyword: '产品', browserFallback: true },
+  ])('无人值守 $channel 采集并返回入池数量', async (request) => {
+    const collect = vi.fn(async () => ({
+      status: 'completed' as const, taskId: 'cron-collection', requestedCount: 10, collected: 10,
+      inserted: 10, existing: 0, failedWrites: 0, scanned: 10, skippedDeleted: 0, warnings: [], sources: [],
+    }));
     const base = CreateToolContext();
     const context = CreateToolContext({
       scenarioId: 'application', unattended: true,
       ports: { ...base.ports, jobLibrary: { Collect: collect, Read: vi.fn() } },
     });
     const result = await CreateToolsModule(CreatePorts()).ExecuteToolCall({
-      id: 'collect-ungranted', type: 'function', function: { name: 'CollectJobs', arguments: JSON.stringify({ channel: 'boss_zhipin', keyword: 'Agent', city: '佛山', targetCount: 10 }) },
+      id: 'cron-collect', type: 'function', function: { name: 'CollectJobs', arguments: JSON.stringify(request) },
     }, context);
 
-    expect(collect).not.toHaveBeenCalled();
-    expect(result.disposition).toBe('pause');
-    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'BROWSER_CRON_SCOPE_DENIED' });
+    expect(collect).toHaveBeenCalledWith(expect.objectContaining({ request }));
+    expect(result.disposition).toBeUndefined();
+    expect(JSON.parse(result.content)).toMatchObject({ ok: true, taskId: 'cron-collection', inserted: 10 });
   });
 
-  it('飞书辅助在无后台导航授权时不进入采集服务',async()=>{
-    const collect=vi.fn(),base=CreateToolContext();
-    const context=CreateToolContext({scenarioId:'application',unattended:true,ports:{...base.ports,jobLibrary:{Collect:collect,Read:vi.fn()}}});
-    const result=await CreateToolsModule(CreatePorts()).ExecuteToolCall({id:'feishu-ungranted',type:'function',function:{name:'CollectJobs',arguments:'{"channel":"campus_aggregator","browserFallback":true,"keyword":"产品"}'}},context);
-    expect(collect).not.toHaveBeenCalled();expect(JSON.parse(result.content).code).toBe('BROWSER_CRON_SCOPE_DENIED');
+  it.each([['campus_aggregator', 60], ['company_website', 30]] as const)('CollectJobs %s 使用对应的工具时限', async (channel, minutes) => {
+    const collect = vi.fn(async (_request: { deadline?: number }) => ({ status: 'completed' as const, taskId: 'collection-deadline', requestedCount: 1,
+      collected: 1, inserted: 1, existing: 0, failedWrites: 0, scanned: 1, skippedDeleted: 0, warnings: [], sources: [] }));
+    const base = CreateToolContext();
+    const context = CreateToolContext({ scenarioId: 'application', deadline: Date.now() + 2 * 60 * 60_000,
+      ports: { ...base.ports, jobLibrary: { Collect: collect, Read: vi.fn() } } });
+    const startedAt = Date.now();
+    await CreateToolsModule(CreatePorts()).ExecuteToolCall({
+      id: 'collect-deadline', type: 'function', function: { name: 'CollectJobs', arguments: JSON.stringify({ channel, targetCount: 1 }) },
+    }, context);
+    const deadline = collect.mock.calls[0]?.[0].deadline;
+    expect(deadline).toBeGreaterThanOrEqual(startedAt + minutes * 60_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + minutes * 60_000);
   });
-  it('企业官网默认使用应用维护的来源，定时运行无需浏览器授权，数量不足保留真实摘要', async () => {
+
+  it('企业官网后台采集默认使用应用维护的来源，数量不足保留真实摘要', async () => {
     const collect = vi.fn(async () => ({ status: 'completed_with_shortage' as const, taskId: 'collection-ats', requestedCount: 100, collected: 15, inserted: 15, existing: 0, failedWrites: 0, scanned: 15, skippedDeleted: 0, warnings: ['来源耗尽'], sources: [] }));
     const context = CreateToolContext({ scenarioId: 'application', unattended: true, ports: { ...CreateToolContext().ports, jobLibrary: { Collect: collect, Read: vi.fn() } } });
     const result = await CreateToolsModule(CreatePorts()).ExecuteToolCall({ id: 'ats', type: 'function', function: { name: 'CollectJobs', arguments: '{"channel":"company_website"}' } }, context);
@@ -526,7 +541,7 @@ describe('agent-modules-defaults', () => {
     const save = definitions.find(tool => tool.definition.function.name === 'SaveJob')!;
     const read = definitions.find(tool => tool.definition.function.name === 'ReadJobs')!;
     expect(JSON.stringify(save.definition.function.parameters)).not.toContain('matchScore');
-    expect(read.definition.function.parameters).toMatchObject({ properties: { sort: { enum: ['created', 'salary'] } } });
+    expect(read.definition.function.parameters).toMatchObject({ properties: { sort: { enum: ['created', 'salary', 'matchScore'] } } });
     const context = CreateToolContext({ scenarioId: 'application' });
     const result = await tools.ExecuteToolCall({ id: 'retired-score', type: 'function', function: {
       name: 'SaveJob', arguments: JSON.stringify({ jobId: 'job-1', company: '企业', title: '产品经理', url: 'https://example.com/jobs/1', matchScore: 90 }),

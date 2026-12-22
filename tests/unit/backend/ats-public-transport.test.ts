@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
 vi.mock('node:dns/promises', () => ({ lookup: mocks.lookup }));
 vi.mock('node:https', () => ({ request: mocks.request }));
-import { AtsPublicTransport } from '../../../apps/backend/src/electron/backend/ats/public-transport';
+import { AtsPublicTransport } from '../../../apps/backend/src/modules/jobs/adapters/ats/public-transport';
 
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
 function Setup(statuses = [200], locations: Record<number, string> = {}) {

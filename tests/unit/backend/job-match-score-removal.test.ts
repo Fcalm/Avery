@@ -3,8 +3,8 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { JobUpsertSchema } from '../../../packages/contracts/src/write-schemas';
-import { JobToDisplay, JobToStorage } from '../../../apps/backend/src/electron/repositories/enum-map';
-import { JobRepository } from '../../../apps/backend/src/electron/repositories/job-repository';
+import { JobToDisplay, JobToStorage } from '../../../apps/backend/src/infra/sqlite/enum-map';
+import { JobRepository } from '../../../apps/backend/src/modules/jobs/adapters/job-repository';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');

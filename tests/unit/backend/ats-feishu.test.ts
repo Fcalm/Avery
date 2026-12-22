@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AtsFactStore, AtsSourceRunner, CreateSource } from '../../../apps/backend/src/electron/backend/ats/source-runner';
-import type { PublicTransport } from '../../../apps/backend/src/electron/backend/ats/types';
+import { AtsFactStore, AtsSourceRunner, CreateSource } from '../../../apps/backend/src/modules/jobs/adapters/ats/source-runner';
+import type { PublicTransport } from '../../../apps/backend/src/modules/jobs/adapters/ats/types';
 
 const Html = `<script id="js-websiteInfo" type="text/json">${JSON.stringify({ website_info: { path: 'campus' }, tenant_info: { tenant_name: '官网企业' } })}</script>`;
 const Row = (id = '1') => ({ id, title: '产品经理', description: '职责\\n产品设计', requirement: '本科', city_list: [{ name: '上海' }], recruit_type: { name: '正式', parent: { name: '校招' } }, channel_online_status: 1 });
@@ -58,5 +58,30 @@ describe('飞书公开岗位适配器', () => {
     expect(transport.Request).toHaveBeenCalledTimes(requests);
     const complete = await runner.Run(source, Signal(), { useCache: false });
     expect(complete.snapshotStatus).toBe('complete'); expect(complete.jobs).toHaveLength(300);
+  });
+
+  it('分段超时保留已读飞书岗位，下一段从失败页继续', async () => {
+    const timeout = new AbortController();
+    const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    const transport = Transport();
+    let shouldTimeout = true;
+    transport.Request.mockImplementation(async (url, input) => {
+      if (!url.includes('/api/')) return { url, status: 200, body: Html };
+      const offset = Number((input.body as { offset: number }).offset);
+      if (offset === 50 && shouldTimeout) {
+        timeout.abort(new DOMException('Segment expired', 'TimeoutError'));
+        input.signal.throwIfAborted();
+      }
+      const rows = Array.from({ length: 50 }, (_, index) => Row(String(offset + index)));
+      return { url, status: 200, body: JSON.stringify({ code: 0, data: { job_post_list: rows, count: 100 } }) };
+    });
+    const runner = new AtsSourceRunner(transport);
+    try {
+      const partial = await runner.Run(Source(), Signal(), { segmentTimeoutMs: 75_000 });
+      expect(timer).toHaveBeenCalledWith(75_000);
+      expect(partial).toMatchObject({ snapshotStatus: 'partial', receivedCount: 50, continuation: { nextPage: 2 }, errors: [{ code: 'SOURCE_TIMEOUT' }] });
+    } finally { timer.mockRestore(); }
+    shouldTimeout = false;
+    expect(await runner.Run(Source(), Signal())).toMatchObject({ snapshotStatus: 'complete', receivedCount: 100 });
   });
 });

@@ -77,6 +77,7 @@ export interface ResumeDto {
 
 /** 岗位 DTO：payload_json 即页面 Job ViewModel；枚举使用稳定英文值。 */
 export interface JobDto {
+  assessment?: { matchScore: number; recommendation: string; evaluatedAt: number };
   id: string;
   company: string;
   title: string;

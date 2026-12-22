@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JobToDisplay, JobToStorage } from '../../../apps/backend/src/electron/repositories/enum-map';
+import { JobToDisplay, JobToStorage } from '../../../apps/backend/src/infra/sqlite/enum-map';
 import { JobUpsertSchema } from '../../../packages/contracts/src/write-schemas';
 
 describe('岗位求职类型兼容', () => {

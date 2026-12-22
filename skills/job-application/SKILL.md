@@ -9,7 +9,7 @@ metadata:
 
 # Job application
 
-Prefer `BrowserRunScript` to execute already-observed, already-decided browser steps sequentially and observe once at the end. Its page methods retain the original tool permissions and stop at the first failure or confirmation. Never replay completed steps after the user responds. Upload an authorized resume before filling when requested by the ATS, then observe parsing and fill in batches.
+Use `BrowserRunScript` by default for two or more known browser steps without an intermediate decision, such as navigation followed by a snapshot. Prefer structured `steps` for fixed sequences. Steps retain the original tool permissions and stop at the first failure or confirmation. Never replay completed steps. Upload an authorized resume before filling when requested by the ATS, then observe parsing and fill in batches.
 
 Use this skill only for a named employer's own career site or its dedicated ATS application flow. A vendor-hosted ATS page reached from the employer's recruitment flow remains in scope even when its domain is not owned by the employer.
 

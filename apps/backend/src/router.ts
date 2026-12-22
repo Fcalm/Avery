@@ -10,7 +10,7 @@ import {
   CreateResultSuccess,
   CreateManualCronTaskSchema,
   JobUpsertSchema,
-  JobCollectionInputSchema,
+  CandidateQuerySchema, EvaluateJobsSchema, JobCollectionInputSchema,
   ParseJobQuery,
   NormalizeError,
   ProfileItemsSchema,
@@ -33,7 +33,7 @@ export const ReadOnlyChannels = new Set<string>([
   'agent:cron-tasks-list',
   'workspace:status', 'workspace:get-view-model', 'workspace:get-settings',
   'workspace:jobs-query',
-  'workspace:job-collection-sources', 'workspace:job-collection-task',
+  'workspace:job-candidates', 'workspace:job-collection-sources', 'workspace:job-collection-task',
   'workspace:get-profiles', 'workspace:get-resume-revisions', 'workspace:get-resume-revision',
   'workspace:recovery-status',
   'workspace:database-recovery-status',
@@ -142,6 +142,8 @@ export const MethodRoutes: Record<string, MethodRoute> = {
   'workspace:job-collection-sources': { service: 'jobCollection', method: 'ListRecruitmentSources' },
   'workspace:job-collection-source-enabled': { service: 'jobCollection', method: 'SetRecruitmentSourceEnabled' },
   'workspace:job-collection-start': { service: 'jobCollection', method: 'StartJobCollection' },
+  'workspace:jobs-evaluate': { service: 'jobCollection', method: 'EvaluateJobs' },
+  'workspace:job-candidates': { service: 'jobCollection', method: 'QueryCandidates' },
   'workspace:job-collection-task': { service: 'jobCollection', method: 'GetJobCollectionTask' },
   'workspace:job-collection-cancel': { service: 'jobCollection', method: 'CancelJobCollection' },
   'workspace:jobs-set-favorite': { service: 'jobs', method: 'SetJobFavorite' },
@@ -226,6 +228,7 @@ const WriteArgsSchemas: Record<string, z.ZodTuple> = {
   'workspace:jobs-set-favorite': z.tuple([EntityId, z.boolean(), Revision]),
   'workspace:jobs-delete': z.tuple([EntityId]),
   'workspace:jobs-delete-many': z.tuple([z.array(EntityId).min(1).max(10000)]),
+  'workspace:jobs-evaluate': z.tuple([EvaluateJobsSchema]),
   'workspace:job-collection-start': z.tuple([JobCollectionInputSchema]),
   'workspace:job-collection-source-enabled': z.tuple([EntityId, z.boolean()]),
   'workspace:job-collection-cancel': z.tuple([EntityId]),
@@ -352,6 +355,9 @@ export function CreateBackend(options: CreateBackendOptions) {
         if (channel === 'agent:cron-tasks-list' && args.length) throw Object.assign(new Error('任务列表不接受参数。'), { code: 'VALIDATION_ERROR' });
         if (channel === 'evaluation:dataset-preview' && !z.tuple([EntityId, z.string().max(8 * 1024 * 1024)]).safeParse(args).success) {
           throw Object.assign(new Error('测试集预检参数无效。'), { code: 'VALIDATION_ERROR' });
+        }
+        if (channel === 'workspace:job-candidates' && !z.tuple([CandidateQuerySchema]).safeParse(args).success) {
+          throw Object.assign(new Error('候选查询条件无效。'), { code: 'VALIDATION_ERROR' });
         }
         if (channel === 'workspace:job-collection-task' && !z.tuple([EntityId.optional()]).safeParse(args).success) {
           throw Object.assign(new Error('采集任务 ID 无效。'), { code: 'VALIDATION_ERROR' });

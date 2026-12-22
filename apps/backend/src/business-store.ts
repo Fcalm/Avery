@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { JobQueryInput, JobQueryResult } from '@avery/contracts';
+import { type EvaluateJobsInput, type CandidatePage, type CandidateQuery, type CandidateWriteResult, type JobCandidate, ErrorCode, type JobQueryInput, type JobQueryResult } from '@avery/contracts';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { ResolveBusinessMigrationRoot } from './migration-paths';
@@ -307,7 +307,12 @@ export class BusinessStore {
   QueryJobs(input: JobQueryInput): JobQueryResult { return this.jobService.Query(input); }
   /** 仅后端Agent端口使用，不向Renderer新增数据库能力。 */
   ReadJobLibrary(input: JobQueryInput): JobQueryResult { return this.jobService.QueryForAgent(input); }
-  /** 后端采集标准化后的事实通过业务 Worker 幂等入库，不绕过用户数据仓库。 */
+  /** 候选池与正式岗位库分开，采集没有正式岗位写权限。 */
+  EvaluateJobs(input: EvaluateJobsInput) { return this.jobs.EvaluateJobs(input); }
+  StageCandidates(batch: JobCandidate[], taskId: string): CandidateWriteResult { return this.jobs.StageCandidates(batch, taskId); }
+  WithdrawCandidates(identities: string[], expiredTask?: string): void { this.jobs.WithdrawCandidates(identities, expiredTask); }
+  QueryCandidates(input: CandidateQuery): CandidatePage { return this.jobs.QueryCandidates(input); }
+
   ImportCollectedJobs(batch: import('@avery/contracts').CollectedJob[]): import('@avery/contracts').JobImportResult {
     return this.jobService.ImportCollectedJobs(batch);
   }

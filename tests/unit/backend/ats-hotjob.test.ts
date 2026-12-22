@@ -2,9 +2,9 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { AtsError, type PublicTransport } from '../../../apps/backend/src/electron/backend/ats/types';
-import { AtsFactStore, AtsSourceRunner, CreateSource } from '../../../apps/backend/src/electron/backend/ats/source-runner';
-import { JobCollectionService } from '../../../apps/backend/src/electron/backend/job-collection-service';
+import { AtsError, type PublicTransport } from '../../../apps/backend/src/modules/jobs/adapters/ats/types';
+import { AtsFactStore, AtsSourceRunner, CreateSource } from '../../../apps/backend/src/modules/jobs/adapters/ats/source-runner';
+import { JobCollectionService } from '../../../apps/backend/src/modules/jobs/adapters/job-collection-service';
 import type { BrowserAutomationPort } from '../../../packages/agent-sdk/src/tools';
 
 const url = 'https://tenant.hotjob.cn/SU64d47c466202cc36e27a52d4/pb/social.html';

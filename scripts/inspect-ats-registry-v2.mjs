@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { AtsPublicTransport } = require('../apps/backend/dist/electron/backend/ats/public-transport.js');
+const { AtsPublicTransport } = require('../apps/backend/dist/modules/jobs/adapters/ats/public-transport.js');
 const fixturePath = resolve(process.argv[2] ?? 'tests/fixtures/ats-sources-100.json');
 const fixtureText = await readFile(fixturePath, 'utf8');
 const fixture = JSON.parse(fixtureText);

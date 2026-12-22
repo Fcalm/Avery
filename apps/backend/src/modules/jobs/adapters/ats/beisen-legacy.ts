@@ -40,7 +40,7 @@ export function ParseLegacyList(html: string, pageUrl: string): { items: LegacyI
     const field = (label: string) => cells[headers.findIndex((header) => header.includes(label))];
     items.push({ id: anchor[2], title, url: url.toString(), raw: {
       JobAdId: anchor[2], JobAdName: title, Status: 1, LocNames: field('工作地点')?.split(/[,，]/).filter(Boolean), PostDate: field('发布时间'),
-      Category: field('招聘类别'),
+      Category: field('招聘类别'), EndTime: field('截止时间') ?? field('截止日期'),
     } });
   }
   let lastPage = currentPage;

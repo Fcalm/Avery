@@ -1,3 +1,4 @@
+import { RecruitmentDeadline } from '../../domain/job-validity';
 import { createHash } from 'node:crypto';
 import { AsRecord, CheckResponse, ParseJson } from './adapters';
 import { AtsError, type AtsAdapter, type AtsSource, type CollectionContinuation, type NormalizedJob, type ProbeResult, type PublicTransport, type SourceResult } from './types';
@@ -32,6 +33,7 @@ export function NormalizeFeishuJob(source: AtsSource, probe: ProbeResult, raw: R
     company: probe.companyName ?? source.company, sourceUrl: source.url,
     applicationUrl: new URL(`/${probe.feishuPath}/position/${id}/detail`, source.url).toString(),
     jobType: /实习/.test(labels) ? 'intern' : /校招|校园/.test(labels) ? 'campus_recruitment' : /社招|社会/.test(labels) ? 'social_recruitment' : undefined,
+    deadline: RecruitmentDeadline(raw.expire_time ?? raw.end_time ?? info.deadline),
     status: raw.channel_online_status === 1 ? 'open' : raw.channel_online_status === 0 ? 'closed' : 'unknown',
     publishedAt: typeof raw.publish_time === 'number' && Number.isFinite(raw.publish_time) && raw.publish_time > 0 ? new Date(raw.publish_time).toISOString() : undefined,
     fieldIssues, rawHash: createHash('sha256').update(JSON.stringify(fields)).digest('hex'), firstSeenAt: at, lastSeenAt: at };
@@ -85,12 +87,14 @@ export class FeishuPublicAdapter implements AtsAdapter {
         if (jobs.size >= first.count) { complete = true; break; }
         if (result.rows.length < 50) throw new AtsError('SOURCE_SCHEMA_CHANGED', 'Feishu list ended before its declared count.');
       } catch (error) {
-        signal.throwIfAborted();
-        errors.push({ code: error instanceof AtsError ? error.code : 'SOURCE_NETWORK_ERROR', message: error instanceof Error ? error.message : String(error) }); break;
+        // 分段超时保留已读取的岗位和下一页位置。父任务取消仍由 Runner 中止。
+        const code = signal.aborted ? 'SOURCE_TIMEOUT' : error instanceof AtsError ? error.code : 'SOURCE_NETWORK_ERROR';
+        errors.push({ code, message: error instanceof Error ? error.message : String(error) }); break;
       }
     }
-    const resumable = !complete && !errors.length;
-    if (resumable) errors.push({ code: 'SOURCE_PAGE_LIMIT', message: 'Feishu list segment limit reached.' });
+    if (!complete && !errors.length) errors.push({ code: 'SOURCE_PAGE_LIMIT', message: 'Feishu list segment limit reached.' });
+    const resumable = !complete && receivedCount > 0
+      && errors.every(error => ['SOURCE_PAGE_LIMIT', 'SOURCE_TIMEOUT', 'SOURCE_NETWORK_ERROR', 'SOURCE_REQUEST_LIMIT'].includes(error.code));
     return { jobs: [...jobs.values()], quarantine, errors, receivedCount, publicJobCount: first.count, snapshotStatus: complete ? 'complete' : 'partial',
       ...(resumable ? { continuation: { signature, startedAt: resumed?.startedAt ?? at, firstPageHash, nextPage: page, receivedCount, count: first.count, jobs: [...jobs.values()] } } : {}) };
   }

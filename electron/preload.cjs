@@ -91,6 +91,7 @@ const workspaceBridge = {
     ListRecruitmentSources: () => invoke('workspace:job-collection-sources'),
     SetRecruitmentSourceEnabled: (id, enabled, options) => invokeWorkspaceWrite('workspace:job-collection-source-enabled', [id, enabled], options),
     StartJobCollection: (input, options) => invokeWorkspaceWrite('workspace:job-collection-start', [input], options),
+    QueryCandidates: (query) => invoke('workspace:job-candidates', query),
     GetJobCollectionTask: (id) => invoke('workspace:job-collection-task', id),
     CancelJobCollection: (id, options) => invokeWorkspaceWrite('workspace:job-collection-cancel', [id], options),
     SetJobFavorite: (id, favorite, revision, options) => invokeWorkspaceWrite('workspace:jobs-set-favorite', [id, favorite, revision], options),
@@ -184,6 +185,7 @@ electron_1.contextBridge.exposeInMainWorld('averyWindow', {
     /** 固定服务商链接；主进程校验来源，不开放任意外部导航。 */
     OpenDeepSeekApiKeys: () => invoke('app:open-deepseek-api-keys'),
     OpenProviderDashboard: (provider) => invoke('app:open-provider-dashboard', provider),
+    OpenJobLink: (url) => invoke('app:open-job-link', url),
     /** 只传浏览器枚举；安装页、扩展目录及启动方式由 Main 决定。 */
     OpenBrowserExtensionSetup: (engine) => invoke('app:open-browser-extension-setup', engine),
     OpenEgoBrowserSetup: () => invoke('app:open-ego-browser-setup'),

@@ -1,42 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile, unlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import { setTimeout as Delay } from 'node:timers/promises';
-import type { BrowserAutomationPort } from '@avery/agent-sdk';
-import { JobCollectionInputSchema, JobCollectionLimits, type CollectedJob, type JobCollectionInput, type JobCollectionRequest, type JobCollectionTask, type JobImportResult, type RecruitmentSource } from '@avery/contracts';
-import { AtsFactStore, AtsSourceRunner, CreateSource } from './ats/source-runner';
-import type { AtsSource, NormalizedJob, SourceResult } from './ats/types';
-import { BuiltinRecruitmentSources } from './recruitment-sources';
-import { JobCityMatches, NormalizeJobFilterValue } from '../repositories/job-query';
-import { CampusExpiredThroughYear, CampusRecruitmentSource, IsExpiredCampusRecruitment } from './campus-recruitment-source';
-import { CreateFeishuPageReader, FeishuBrowserCollector } from './feishu-browser-collection';
-import { MatchesCollectionKeyword } from './job-collection-keyword';
+import { EvaluateJobsSchema, CampusJobCollectionTimeoutMs, JobCollectionInputSchema, JobCollectionLimits, type CollectedJob, type JobCollectionInput, type JobCollectionTask, type CandidateWriteResult, type CandidatePage, type CandidateQuery, type JobCandidate, type RecruitmentSource } from '@avery/contracts';
+import { JobCityMatches, NormalizeJobFilterValue } from '../domain/job-filter';
+import { MatchesCollectionKeyword } from '../domain/job-collection-keyword';
+import { ConflictsWithCohort } from '../domain/campus-recruitment';
+import { ClassifyCandidate } from '../domain/job-validity';
+import type { NormalizedJob } from '../domain/ats-source';
+import type { CollectionStore, JobCollectionExecution, JobCollectionWorkspace, JobLibraryCollectionOptions } from './job-collection-ports';
 
-interface CollectionStore {
-  schemaVersion: 1;
-  /** 自定义来源和内置启停覆盖各自独立，版本更新不会覆盖用户偏好。 */
-  customSources: RecruitmentSource[];
-  sourceOverrides: Record<string, { enabled?: boolean; lastValidatedAt?: string; lastError?: string }>;
-  tasks: JobCollectionTask[];
-}
-export interface JobLibraryCollectionOptions {
-  workspacePath: string;
-  importJobs(batch: CollectedJob[]): Promise<JobImportResult>;
-  collectBoss(input: { keyword: string; city: string; jobSeekingTypes: JobCollectionRequest['jobSeekingTypes']; educations: JobCollectionRequest['educations']; signal: AbortSignal; deadline: number; accept(job: CollectedJob): Promise<boolean> }): Promise<void>;
-  /** 测试替身使用相同分段协议，不改变生产出口限制。 */
-  runner?: { Run(source: AtsSource, signal: AbortSignal, options?: { useCache?: boolean; refresh?: boolean; reusePartial?: boolean }): Promise<SourceResult> };
-  campus?: Pick<CampusRecruitmentSource, 'Discover'>;
-  sources?: RecruitmentSource[];
-  taskTimeoutMs?: (count: number) => number;
-  withBrowser?: <T>(run: (browser: BrowserAutomationPort) => Promise<T>) => Promise<T>;
-  feishu?: Pick<FeishuBrowserCollector, 'Run' | 'HasCachedQuery'>;
-}
-/** 仅Host传入的执行约束；不属于页面/模型可指定的采集条件。 */
-export interface JobCollectionExecution {
-  signal?: AbortSignal; deadline?: number; idempotencyKey?: string; reconcileOnly?: boolean;
-  collectBoss?: JobLibraryCollectionOptions['collectBoss'];
-  withBrowser?: JobLibraryCollectionOptions['withBrowser'];
-}
+const CampusAtsSegmentTimeoutMs = 75_000;
+const CampusFeishuSourceTimeoutMs = 180_000;
+
 function Failure(message: string, code = 'VALIDATION_ERROR'): Error { return Object.assign(new Error(message), { code }); }
 function Message(error: unknown): string { return (error instanceof Error ? error.message : String(error)).slice(0, 500); }
 /** ATS可能返回HTML或纯文本；只保留正文和段落，不渲染远端HTML，也不压平原有换行。 */
@@ -53,13 +27,14 @@ export function NormalizeCollectedAtsJob(job: NormalizedJob): CollectedJob {
   const identity = `${job.ats}:${job.tenant}:${job.atsJobId}`;
   return {
     identity, platform: job.ats, sourceId: job.sourceId, originalJobId: job.atsJobId,
-    sourceUrl: job.sourceUrl, collectedAt: job.lastSeenAt,
+    sourceUrl: job.sourceUrl, collectedAt: job.lastSeenAt, publishedAt: job.publishedAt,
+    sourceStatus: job.status, longTerm: job.longTerm,
     job: {
       // 沿用已有 ATS 候选保存的 ID，兼容此前保存的岗位。
       id: `job-ats-${createHash('sha256').update(job.id).digest('hex').slice(0, 32)}`,
       company: job.company, title: job.title, city: job.locations.join(' / '), salary: job.salary,
       experience: job.experience ?? '', education: job.education, jobSeekingType: job.jobType,
-      channel: 'company_website', favorite: false, url: job.applicationUrl,
+      channel: 'company_website', favorite: false, url: job.applicationUrl, deadline: job.deadline,
       jd: [PlainText(job.description), PlainText(job.requirements)].filter(Boolean).join('\n\n'),
     },
   };
@@ -73,41 +48,26 @@ export class JobLibraryCollectionService {
   private active?: { task: JobCollectionTask; controller: AbortController; work: Promise<void> };
   private starting = false;
   private closing = false;
-  private path: string;
-  private runner: NonNullable<JobLibraryCollectionOptions['runner']>;
-  private readonly sources: RecruitmentSource[];
-  private campus: Pick<CampusRecruitmentSource, 'Discover'>;
-  private feishu: Pick<FeishuBrowserCollector, 'Run' | 'HasCachedQuery'>;
+  private workspace: JobCollectionWorkspace;
 
   constructor(private readonly options: JobLibraryCollectionOptions) {
-    this.path = join(options.workspacePath, 'job-collection', 'state.json');
-    this.sources = options.sources ?? BuiltinRecruitmentSources;
-    this.campus = options.campus ?? new CampusRecruitmentSource(join(options.workspacePath, 'job-collection', 'campus-cache.json'));
-    this.feishu = options.feishu ?? new FeishuBrowserCollector(join(options.workspacePath, 'job-collection', 'feishu-browser-cache.json'));
-    this.runner = options.runner ?? new AtsSourceRunner(undefined, new AtsFactStore(join(options.workspacePath, 'job-collection', 'ats-facts.json')));
+    this.workspace = options.openWorkspace(options.workspacePath);
   }
   Initialize(): Promise<void> { return this.initialized ??= this.Load(); }
   private async Load(): Promise<void> {
-    try {
-      const state = JSON.parse(await readFile(this.path, 'utf8')) as CollectionStore;
-      if (state.schemaVersion !== 1 || !Array.isArray(state.tasks) || !Array.isArray(state.customSources) || !state.sourceOverrides) throw Failure('采集存储格式无效。', 'STORAGE_ERROR');
-      this.state = state;
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    const state = await this.workspace.Read();
+    if (state) this.state = state;
     // 未正常退出的任务不会在重启后继续后台执行或冒充完成。
     for (const task of this.state.tasks) if (task.status === 'running') {
       task.status = 'interrupted'; task.finishedAt = task.updatedAt = Date.now();
-      task.warnings.push('应用退出中断采集；已入库岗位保留。');
+      task.warnings.push('应用退出中断采集；已保存的结果保留。');
     }
     await this.Persist();
   }
   private Persist(): Promise<void> {
-    const path = this.path, snapshot = JSON.stringify(this.state);
-    const operation = this.persistTail.catch(() => undefined).then(async () => {
-      await mkdir(dirname(path), { recursive: true });
-      const temporary = `${path}.${randomUUID()}.tmp`;
-      try { await writeFile(temporary, snapshot, 'utf8'); await rename(temporary, path); }
-      finally { await unlink(temporary).catch(() => undefined); }
-    });
+    const workspace = this.workspace;
+    const snapshot = structuredClone(this.state);
+    const operation = this.persistTail.catch(() => undefined).then(() => workspace.Write(snapshot));
     this.persistTail = operation;
     return operation;
   }
@@ -115,13 +75,22 @@ export class JobLibraryCollectionService {
   HasActiveBrowserTask(): boolean { return Boolean(this.active && (this.active.task.request.channel === 'boss_zhipin' || this.active.task.request.browserFallback)); }
   async ListRecruitmentSources(): Promise<RecruitmentSource[]> {
     await this.Initialize();
-    return [...this.sources, ...this.state.customSources].map((source) => ({ ...source, ...this.state.sourceOverrides[source.sourceId] }));
+    return [...this.options.sources, ...this.state.customSources].map((source) => ({ ...source, ...this.state.sourceOverrides[source.sourceId] }));
   }
   async SetRecruitmentSourceEnabled(sourceId: string, enabled: boolean): Promise<RecruitmentSource> {
     const source = (await this.ListRecruitmentSources()).find((entry) => entry.sourceId === sourceId);
     if (!source) throw Failure('企业来源不存在。');
     this.state.sourceOverrides[sourceId] = { ...this.state.sourceOverrides[sourceId], enabled };
     await this.Persist(); return { ...source, enabled };
+  }
+  /** 跨重启按任务读取候选，正式岗位查询始终保持隔离。 */
+  QueryCandidates(query: CandidateQuery): Promise<CandidatePage> { return this.options.queryCandidates(query); }
+  async EvaluateJobs(raw: unknown) {
+    const input = EvaluateJobsSchema.parse(raw);
+    const task = await this.GetJobCollectionTask(input.taskId);
+    if (!task || task.destination !== 'candidate_pool' || task.status === 'running') throw Failure('请使用已结束采集的候选任务。');
+    if (!this.options.evaluateJobs) throw Failure('当前工作区未配置岗位分析。');
+    return this.options.evaluateJobs(input);
   }
   async GetJobCollectionTask(taskId?: string): Promise<JobCollectionTask | null> {
     await this.Initialize();
@@ -134,7 +103,7 @@ export class JobLibraryCollectionService {
   async CollectAndWait(input: JobCollectionInput, execution: JobCollectionExecution): Promise<JobCollectionTask> {
     await this.Initialize();
     const existing = execution.idempotencyKey ? this.state.tasks.find((task) => task.idempotencyKey === execution.idempotencyKey) : undefined;
-    if (!existing && execution.reconcileOnly) throw Failure('原采集任务记录不可用，请先读取岗位库核对，不自动重新采集。', 'JOB_COLLECTION_TASK_MISSING');
+    if (!existing && execution.reconcileOnly) throw Failure('原采集任务记录不可用，请先读取候选池核对，不自动重新采集。', 'JOB_COLLECTION_TASK_MISSING');
     // 旧任务可能缺少新增的缺省字段；两侧统一规范化，升级后重放不能误判参数冲突。
     if (existing && JSON.stringify(JobCollectionInputSchema.parse(existing.request)) !== JSON.stringify(JobCollectionInputSchema.parse(input))) throw Failure('采集幂等键对应的参数不一致。');
     const task = existing ?? await this.StartJobCollection(input, execution);
@@ -157,14 +126,18 @@ export class JobLibraryCollectionService {
       if (request.sourceIds?.some((id) => !selected.some((source) => source.sourceId === id))) throw Failure('指定来源不存在或已停用。');
       if (request.channel === 'company_website' && !selected.length) throw Failure('没有可用的企业招聘来源。');
       const now = Date.now();
+      const defaultTimeout = request.channel === 'campus_aggregator' ? CampusJobCollectionTimeoutMs : Math.min(30 * 60_000, 120_000 + request.targetCount * 5000);
       const task: JobCollectionTask = {
         taskId: `collection-${randomUUID()}`, request, status: 'running', createdAt: now, updatedAt: now,
         ...(execution.idempotencyKey ? { idempotencyKey: execution.idempotencyKey } : {}),
-        deadline: Math.min(execution.deadline ?? Infinity, now + (this.options.taskTimeoutMs?.(request.targetCount) ?? Math.min(30 * 60_000, 120_000 + request.targetCount * 5000))),
+        deadline: Math.min(execution.deadline ?? Infinity, now + (this.options.taskTimeoutMs?.(request.targetCount) ?? defaultTimeout)),
+        destination: 'candidate_pool', uncertain: 0, skippedLibrary: 0,
         scanned: 0, collected: 0, inserted: 0, existing: 0, skippedDeleted: 0, failedWrites: 0,
         sources: selected.map((source) => ({ sourceId: source.sourceId, company: source.company, status: 'pending', segments: 0, received: 0 })), warnings: [],
       };
+      const dropped = this.state.tasks[99];
       this.state.tasks = [task, ...this.state.tasks].slice(0, 100);
+      if (dropped) await this.options.withdrawCandidates([], dropped.taskId);
       await this.Persist();
       const controller = new AbortController();
       // 先占有任务锁再启动异步工作；避免快速重复点击在首次 await 期间创建第二个任务。
@@ -203,60 +176,87 @@ export class JobLibraryCollectionService {
   async SetWorkspacePath(workspacePath: string): Promise<void> {
     if (this.HasActiveTask()) throw Failure('采集任务运行时不能切换工作空间。', 'RESOURCE_LOCKED');
     await this.persistTail;
-    this.path = join(workspacePath, 'job-collection', 'state.json');
+    this.workspace = this.options.openWorkspace(workspacePath);
     this.state = { schemaVersion: 1, customSources: [], sourceOverrides: {}, tasks: [] };
     this.initialized = undefined;
-    this.runner = this.options.runner ?? new AtsSourceRunner(undefined, new AtsFactStore(join(workspacePath, 'job-collection', 'ats-facts.json')));
-    this.campus = this.options.campus ?? new CampusRecruitmentSource(join(workspacePath, 'job-collection', 'campus-cache.json'));
-    this.feishu = this.options.feishu ?? new FeishuBrowserCollector(join(workspacePath, 'job-collection', 'feishu-browser-cache.json'));
     await this.Initialize();
   }
   private async Update(task: JobCollectionTask): Promise<void> { task.updatedAt = Date.now(); await this.Persist(); }
   private async Run(task: JobCollectionTask, sources: RecruitmentSource[], controller: AbortController, collectBoss = this.options.collectBoss, withBrowser = this.options.withBrowser): Promise<void> {
+    const isCampus = task.request.channel === 'campus_aggregator';
     const timer = setTimeout(() => controller.abort('timed_out'), Math.max(1, task.deadline - Date.now()));
     const seen = new Set<string>(), inspected = new Set<string>();
-    const filtered = { expired: 0, keyword: 0, jobSeekingType: 0, education: 0, unknownJobType: 0, unknownEducation: 0 };
-    const batch: CollectedJob[] = [];
-    const Check = () => { if (controller.signal.aborted) throw Failure('采集已停止。', 'CANCELLED'); };
-    const Flush = async () => {
+    const filtered = { excluded: 0, expired: 0, closed: 0, city: 0, company: 0, cohort: 0, keyword: 0, jobSeekingType: 0, education: 0, unknownJobType: 0, unknownEducation: 0 };
+    task.filtered = filtered;
+    const batch: JobCandidate[] = [];
+    const withdrawn = new Set<string>();
+    const Check = () => {
+      if (Date.now() >= task.deadline) controller.abort('timed_out');
+      if (controller.signal.aborted) throw Failure('采集已停止。', 'CANCELLED');
+    };
+    const Flush = async (settleOnTimeout = false) => {
+      if (!settleOnTimeout) Check();
+      if (withdrawn.size) {
+        await this.options.withdrawCandidates([...withdrawn]);
+        withdrawn.clear();
+        if (!settleOnTimeout) Check();
+      }
       if (!batch.length) return;
-      Check();
       const pending = batch.splice(0);
-      let result: JobImportResult;
-      try { result = await this.options.importJobs(pending); }
+      const uncertain = new Set(pending.filter(c => c.validity === 'uncertain').map(c => c.identity));
+      let result: CandidateWriteResult;
+      try { result = await this.options.stageCandidates(pending, task.taskId); }
       catch (error) {
         task.failedWrites += pending.length;
         await this.Update(task);
         throw error;
       }
       for (const item of result.items) {
+        if ((item.status === 'inserted' || item.status === 'existing') && uncertain.has(item.identity)) task.uncertain!++;
         if (item.status === 'inserted') task.inserted++;
+        else if (item.status === 'library') task.skippedLibrary!++;
+        else if (item.status === 'excluded') filtered.excluded++;
+        else if (item.status === 'expired') filtered.expired++;
         else if (item.status === 'existing') task.existing++;
         else if (item.status === 'deleted') task.skippedDeleted++;
         else { task.failedWrites++; if (task.warnings.length < 50) task.warnings.push(`岗位写入失败：${item.error ?? item.jobId}`); }
       }
       task.collected = task.inserted + task.existing;
       await this.Update(task);
-      Check();
+      if (!settleOnTimeout) Check();
     };
     const Accept = async (entry: CollectedJob): Promise<boolean> => {
       Check();
       const firstInspection = !inspected.has(entry.identity);
       if (firstInspection) { inspected.add(entry.identity); task.scanned++; }
-      // 新届公告也可能指向混合门户；官网名称明确过期时拒绝本次入库，不删除用户已有岗位。
-      if (task.request.channel === 'campus_aggregator' && IsExpiredCampusRecruitment(entry.job.title)) {
-        if (firstInspection) filtered.expired++;
+      if (seen.has(entry.identity)) return task.collected < task.request.targetCount;
+      const candidate = ClassifyCandidate(entry, Date.now());
+      if (typeof candidate === 'string') {
+        if (firstInspection) filtered[candidate]++;
+        withdrawn.add(entry.identity);
         return task.collected < task.request.targetCount;
       }
       const fields = task.request.keywordScope === 'title' ? entry.job.title : [entry.job.title, entry.job.company, entry.job.jd];
-      if (seen.has(entry.identity)) return task.collected < task.request.targetCount;
       if (!MatchesCollectionKeyword(fields, task.request.keyword)) {
         if (firstInspection) filtered.keyword++;
         return task.collected < task.request.targetCount;
       }
-      if (task.request.channel !== 'boss_zhipin' && task.request.city && task.request.city !== '全国' && !JobCityMatches(entry.job.city, task.request.city)) return task.collected < task.request.targetCount;
-      // 两个渠道共用入库前筛选；只使用明确来源字段，不根据 JD 或来源名单推测缺失信息。
-      if (task.request.jobSeekingTypes.length && !task.request.jobSeekingTypes.some((type) => type === entry.job.jobSeekingType)) {
+      if (task.request.city && task.request.city !== '全国' && !JobCityMatches(entry.job.city, task.request.city)) {
+        if (firstInspection) filtered.city++;
+        return task.collected < task.request.targetCount;
+      }
+      if (task.request.company && !entry.job.company.toLowerCase().includes(task.request.company.toLowerCase())) {
+        if (firstInspection) filtered.company++;
+        return task.collected < task.request.targetCount;
+      }
+      // 公告届别仅用于发现，官网岗位明确标出其他届别时排除。
+      if (task.request.graduationYear && ConflictsWithCohort(entry.job.title + '\n' + entry.job.jd, task.request.graduationYear)) {
+        if (firstInspection) filtered.cohort++;
+        return task.collected < task.request.targetCount;
+      }
+      // 明确标为实习生的岗位不能因门户归类为校园招聘而混入全职校招。
+      if (task.request.jobSeekingTypes.length && (!task.request.jobSeekingTypes.some((type) => type === entry.job.jobSeekingType)
+        || (entry.job.jobSeekingType !== 'intern' && /实习生|实习岗|实习[）)】]|实习$/.test(entry.job.title)))) {
         if (firstInspection) { filtered.jobSeekingType++; if (!entry.job.jobSeekingType) filtered.unknownJobType++; }
         return task.collected < task.request.targetCount;
       }
@@ -267,14 +267,14 @@ export class JobLibraryCollectionService {
           return task.collected < task.request.targetCount;
         }
       }
-      seen.add(entry.identity); batch.push(entry);
-      // BOSS 逐页读取较慢，通过筛选即等待入库确认，不能让不足一批的结果在超时或取消时丢失。
+      seen.add(entry.identity); batch.push(candidate);
+      // BOSS 逐页读取较慢，通过筛选即等待入池确认，不能让不足一批的结果在超时或取消时丢失。
       if (task.request.channel === 'boss_zhipin' || batch.length >= Math.min(JobCollectionLimits.batchSize, task.request.targetCount - task.collected)) await Flush();
       return task.collected < task.request.targetCount;
     };
     try {
       if (task.request.channel === 'campus_aggregator') {
-        const result = await this.campus.Discover(task.request, controller.signal);
+        const result = await this.workspace.DiscoverCampus(task.request, controller.signal);
         Check(); sources = result.sources; task.discovery = result.discovery;
         task.sources = sources.map((source) => ({ sourceId: source.sourceId, company: source.company, status: 'pending', segments: 0, received: 0 }));
         task.warnings.push('汇总公告仅用于发现入口；届别/批次来自第三方，需以官网岗位说明核实，未复制第三方摘要或截止日期。');
@@ -284,7 +284,7 @@ export class JobLibraryCollectionService {
       if (task.request.channel === 'boss_zhipin') {
         task.sources.push({ sourceId: 'boss_zhipin', company: 'BOSS直聘', status: 'running', segments: 1, received: 0 });
         await this.Update(task);
-        await collectBoss({ keyword: task.request.keyword, city: task.request.city!, jobSeekingTypes: task.request.jobSeekingTypes,
+        await collectBoss({ engine:task.request.engine, keyword: task.request.keyword, city: task.request.city!, jobSeekingTypes: task.request.jobSeekingTypes,
           educations: task.request.educations, signal: controller.signal, deadline: task.deadline, accept: Accept });
         task.sources[0].received = task.scanned; task.sources[0].status = task.collected >= task.request.targetCount ? 'partial' : 'completed';
       } else {
@@ -300,27 +300,32 @@ export class JobLibraryCollectionService {
               progress.browserAssisted = true; await this.Update(task);
               const note = '浏览器辅助读取官网原生关键词搜索结果，完成状态只代表该查询范围，不代表企业全部岗位。';
               if (!task.warnings.includes(note)) task.warnings.push(note);
-              const report = await withBrowser((browser) => this.feishu.Run({ source, request: task.request, signal: controller.signal, deadline: Math.min(task.deadline, Date.now() + 60_000),
-                readPage: CreateFeishuPageReader(browser), accept: (job) => Accept(NormalizeCollectedAtsJob(job)) }));
+              const report = await withBrowser((browser) => this.workspace.RunFeishu({ browser, source, request: task.request, signal: controller.signal,
+                deadline: Math.min(task.deadline, Date.now() + (isCampus ? CampusFeishuSourceTimeoutMs : 60_000)),
+                accept: (job) => Accept(NormalizeCollectedAtsJob(job)) }),task.request.engine);
               progress.received = report.received; progress.segments++;
               progress.status = report.errors.length ? 'failed' : report.complete ? 'completed' : 'partial';
               if (report.errors.length) { progress.error = report.errors.join('；').slice(0,500); task.warnings.push(`${source.company}：${progress.error}`); }
               await Flush();
             };
-            if (source.platform === 'feishu' && task.request.browserFallback && await this.feishu.HasCachedQuery(source, task.request)) {
+            if (source.platform === 'feishu' && task.request.browserFallback && await this.workspace.HasCachedFeishuQuery(source, task.request)) {
               await Hybrid(); await this.Update(task); continue;
             }
             let previousCursor = '', stalled = 0;
             while (task.collected < task.request.targetCount) {
               Check();
-              const result = await this.runner.Run({ ...CreateSource({ url: source.url, company: source.company, ats: source.platform, maxPages: 20 }), id: source.sourceId, companyId: source.companyId }, controller.signal, { useCache: progress.segments === 0, refresh: task.request.refresh, reusePartial: true });
+              const result = await this.workspace.RunAts(source, controller.signal, {
+                firstPageOnly: progress.segments === 0 && task.request.targetCount - task.collected <= 25 && ['beisen', 'moka'].includes(source.platform),
+                useCache: progress.segments === 0, refresh: task.request.refresh, reusePartial: true,
+                ...(isCampus ? { segmentTimeoutMs: CampusAtsSegmentTimeoutMs } : {}),
+              });
               if (result.cacheHit && result.snapshotStatus === 'partial' && !task.warnings.includes('复用了近期已读取的部分官网岗位；该缓存不代表企业岗位已完整遍历。')) task.warnings.push('复用了近期已读取的部分官网岗位；该缓存不代表企业岗位已完整遍历。');
               Check(); progress.segments++; progress.received = Math.max(progress.received, result.receivedCount);
               if (source.platform === 'feishu' && task.request.browserFallback && result.errors.some(error => error.code === 'SOURCE_BROWSER_REQUIRED')) {
                 await Hybrid(); break;
               }
+              for (const id of result.closedIdentities ?? []) withdrawn.add(id);
               for (const job of result.jobs) {
-                if (job.status !== 'open') continue;
                 if (!await Accept(NormalizeCollectedAtsJob(job))) break;
               }
               // 每段结束即落盘，部分失败和取消不依赖整个来源遍历完毕。
@@ -353,18 +358,21 @@ export class JobLibraryCollectionService {
         : task.sources.length > 0 && task.sources.every((source) => source.status === 'failed') && !task.collected ? 'failed' : 'completed_with_shortage';
       if (task.status === 'completed_with_shortage') task.warnings.push(`来源耗尽或部分失败，实际采集 ${task.collected}/${task.request.targetCount} 个岗位。`);
     } catch (error) {
-      // 来源后续失败时仍保存此前已确认的有效项；用户取消或超时后不再提交新批次。
-      if (!controller.signal.aborted) {
-        try { await Flush(); }
+      // 校招汇总总超时后仅结算已通过筛选的尾批；用户取消或应用退出时不新增写入。
+      const settleCampusTimeout = isCampus && controller.signal.reason === 'timed_out';
+      if (!controller.signal.aborted || settleCampusTimeout) {
+        try { await Flush(settleCampusTimeout); }
         catch (writeError) { task.warnings.push(`最后批次保存失败：${Message(writeError)}`); }
       }
-      task.status = controller.signal.aborted ? (controller.signal.reason === 'interrupted' ? 'interrupted' : controller.signal.reason === 'timed_out' ? 'timed_out' : 'cancelled') : 'failed';
-      task.warnings.push(controller.signal.aborted ? '采集停止，已入库岗位保留。' : Message(error));
+      if (settleCampusTimeout && task.collected >= task.request.targetCount) task.status = 'completed';
+      else task.status = controller.signal.aborted ? (controller.signal.reason === 'interrupted' ? 'interrupted' : controller.signal.reason === 'timed_out' ? 'timed_out' : 'cancelled') : 'failed';
+      task.warnings.push(controller.signal.aborted ? '采集停止，已保存的结果保留。' : Message(error));
       for (const source of task.sources) if (source.status === 'running') { source.status = controller.signal.aborted ? 'partial' : 'failed'; source.error = Message(error); }
     } finally {
       if (task.request.channel === 'boss_zhipin' && task.sources[0]) task.sources[0].received = task.scanned;
       // 按首次检查时的第一个不满足条件计数，重复来源/累计快照不会放大筛除数量。
-      if (filtered.expired) task.warnings.push(`跳过 ${filtered.expired} 个官网名称明确标注过期届别或批次的岗位（${CampusExpiredThroughYear}及以前）。`);
+      if (filtered.expired || filtered.closed) task.warnings.push(`跳过已过期 ${filtered.expired} 个、已关闭 ${filtered.closed} 个岗位。`);
+      if (filtered.city || filtered.company || filtered.cohort) task.warnings.push(`筛除城市不符 ${filtered.city} 个、企业不符 ${filtered.company} 个、届别冲突 ${filtered.cohort} 个。`);
       if (filtered.keyword + filtered.jobSeekingType + filtered.education) task.warnings.push(`检查过程筛除：关键词 ${filtered.keyword}，求职类型 ${filtered.jobSeekingType}（未知 ${filtered.unknownJobType}），学历 ${filtered.education}（未知 ${filtered.unknownEducation}）。`);
       clearTimeout(timer); task.finishedAt = Date.now(); await this.Update(task);
     }

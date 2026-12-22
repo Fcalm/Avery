@@ -97,6 +97,7 @@ const workspaceBridge: WorkspaceBridge = {
   ListRecruitmentSources: () => invoke('workspace:job-collection-sources') as ReturnType<WorkspaceBridge['ListRecruitmentSources']>,
   SetRecruitmentSourceEnabled: (id, enabled, options) => invokeWorkspaceWrite('workspace:job-collection-source-enabled', [id, enabled], options) as ReturnType<WorkspaceBridge['SetRecruitmentSourceEnabled']>,
   StartJobCollection: (input, options) => invokeWorkspaceWrite('workspace:job-collection-start', [input], options) as ReturnType<WorkspaceBridge['StartJobCollection']>,
+  QueryCandidates: (query) => invoke('workspace:job-candidates', query) as ReturnType<WorkspaceBridge['QueryCandidates']>,
   GetJobCollectionTask: (id) => invoke('workspace:job-collection-task', id) as ReturnType<WorkspaceBridge['GetJobCollectionTask']>,
   CancelJobCollection: (id, options) => invokeWorkspaceWrite('workspace:job-collection-cancel', [id], options) as ReturnType<WorkspaceBridge['CancelJobCollection']>,
   SetJobFavorite: (id, favorite, revision, options) => invokeWorkspaceWrite('workspace:jobs-set-favorite', [id, favorite, revision], options) as ReturnType<WorkspaceBridge['SetJobFavorite']>,
@@ -191,6 +192,7 @@ contextBridge.exposeInMainWorld('averyWindow', {
   /** 固定服务商链接；主进程校验来源，不开放任意外部导航。 */
   OpenDeepSeekApiKeys: () => invoke('app:open-deepseek-api-keys') as Promise<ResultEnvelope<boolean>>,
   OpenProviderDashboard: (provider: string) => invoke('app:open-provider-dashboard', provider) as Promise<ResultEnvelope<boolean>>,
+  OpenJobLink: (url: string) => invoke('app:open-job-link', url) as Promise<ResultEnvelope<boolean>>,
   /** 只传浏览器枚举；安装页、扩展目录及启动方式由 Main 决定。 */
   OpenBrowserExtensionSetup: (engine: import('@avery/contracts').ExtensionBrowserEngine) => invoke('app:open-browser-extension-setup', engine) as Promise<ResultEnvelope<import('@avery/contracts').BrowserExtensionSetup>>,
   OpenEgoBrowserSetup: () => invoke('app:open-ego-browser-setup') as Promise<ResultEnvelope<import('@avery/contracts').EgoBrowserSetup>>,

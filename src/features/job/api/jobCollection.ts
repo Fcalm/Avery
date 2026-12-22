@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { JobCollectionInput } from '@avery/contracts';
 import { platformClient, Unwrap } from '../../../shared/platform/platformClient';
-import { WORKSPACE_QUERY_KEY } from '../../workspace/api/workspaceData';
+
 import { StartManualJobCollection } from './manualJobCollection';
 
 const TaskKey = ['workspace', 'job-collection-task'] as const;
@@ -23,9 +23,7 @@ export function useJobCollection(open: boolean) {
     const marker = `${current.taskId}:${current.collected}:${current.status}`;
     if (observed.current === marker) return;
     observed.current = marker;
-    // 仅依据 Worker 已提交计数刷新岗位，绝不把采集临时数组塞进业务缓存。
-    void client.invalidateQueries({ queryKey: ['workspace', 'job-query'] });
-    void client.invalidateQueries({ queryKey: WORKSPACE_QUERY_KEY, exact: true });
+    void client.invalidateQueries({ queryKey: ['workspace', 'job-candidates'] });
     if (current.status !== 'running') void client.invalidateQueries({ queryKey: SourcesKey });
   }, [task.data, client]);
   const start = useMutation({

@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
 const { CreateBusinessStoreClient } = require('../apps/backend/dist/infra/business-store-client.js');
-const { JobLibraryCollectionService } = require('../apps/backend/dist/electron/backend/job-library-collection-service.js');
-const { BuiltinRecruitmentSources } = require('../apps/backend/dist/electron/backend/recruitment-sources.js');
+const { CreateWorkspaceJobCollection } = require('../apps/backend/dist/modules/jobs/adapters/workspace-job-collection.js');
+const { BuiltinRecruitmentSources } = require('../apps/backend/dist/modules/jobs/adapters/recruitment-sources.js');
 const output = resolve(process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? `artifacts/job-library-collection/${new Date().toISOString().replace(/[:.]/g, '-')}`);
 // 独占证据目录和隔离工作空间；禁止对用户数据库执行真实采集验证。
 await mkdir(dirname(output), { recursive: true });
@@ -21,7 +21,8 @@ async function Record(event) {
 }
 async function Open() {
   business = CreateBusinessStoreClient({ workspacePath }); await business.ready;
-  service = new JobLibraryCollectionService({ workspacePath, importJobs: (batch) => business.ImportCollectedJobs(batch),
+  service = CreateWorkspaceJobCollection({ workspacePath, stageCandidates: (batch, id) => business.StageCandidates(batch, id),
+    queryCandidates: query => business.QueryCandidates(query), withdrawCandidates: (ids, task) => business.WithdrawCandidates(ids, task),
     collectBoss: async () => { throw new Error('企业官网回归不得调用浏览器或模型。'); } });
   await service.Initialize();
 }
@@ -52,21 +53,22 @@ try {
     report.sources.push({ company: source.company, platform: source.platform, url: source.url, task });
     assert.equal(task.status, 'completed', `${source.company}: ${task.warnings.join('；')}`);
     assert.equal(task.collected, 12); assert.equal(task.inserted, 12);
-    assert.ok((await business.QueryJobs({ channels: ['company_website'], view: 'pending' })).total >= 12);
+    assert.ok((await business.QueryCandidates({ taskId: task.taskId })).total >= 12);
   }
   const expectedTotal = sources.length * 12;
-  assert.equal((await business.QueryJobs({})).total, expectedTotal);
-  report.checks.realThreePlatforms = true; report.checks.moreThanTenDirectImports = true;
+  assert.equal((await business.QueryCandidates({})).total, expectedTotal);
+  report.checks.realThreePlatforms = true; report.checks.moreThanTenCandidates = true;
+  assert.equal((await business.QueryJobs({})).total, 0);
   const source = BuiltinRecruitmentSources.find((item) => item.companyId === 'iflytek');
-  const job = (await business.QueryJobs({ keyword: '科大讯飞', pageSize: 100 })).items[0];
-  await business.UpsertJob({ ...job, favorite: true, title: '验证用户编辑保留', note: '验证备注' }, job.revision);
+  const job = { id: 'local-test', channel: 'other', company: '测试企业', title: '旧标题', jd: '' };
+  await business.UpsertJob({ ...job, favorite: true, title: '验证用户编辑保留', note: '验证备注' }, 0);
   const repeat = await Collect(source);
   assert.equal(repeat.existing, 12); assert.equal(repeat.inserted, 0);
   assert.equal((await business.QueryJobs({ view: 'favorites' })).items[0].title, '验证用户编辑保留');
-  assert.equal((await business.QueryJobs({})).total, expectedTotal);
+  assert.equal((await business.QueryCandidates({})).total, expectedTotal);
   report.checks.repeatNoDuplicates = true; report.checks.preserveUserChanges = true;
   await Close(); await Open();
-  assert.equal((await business.QueryJobs({})).total, expectedTotal);
+  assert.equal((await business.QueryCandidates({})).total, expectedTotal);
   assert.equal((await service.GetJobCollectionTask()).status, 'completed');
   report.checks.workerRestartReadback = true;
   report.passed = true;

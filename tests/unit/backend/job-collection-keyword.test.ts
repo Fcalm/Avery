@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MatchesCollectionKeyword } from '../../../apps/backend/src/electron/backend/job-collection-keyword';
+import { MatchesCollectionKeyword } from '../../../apps/backend/src/modules/jobs/domain/job-collection-keyword';
 
 describe('采集关键词匹配', () => {
   it.each([

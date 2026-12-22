@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
 const { CreateBusinessStoreClient } = require('../apps/backend/dist/infra/business-store-client.js');
-const { JobCollectionService } = require('../apps/backend/dist/electron/backend/job-collection-service.js');
+const { JobCollectionService } = require('../apps/backend/dist/modules/jobs/adapters/job-collection-service.js');
 const output = resolve(process.argv[2] ?? `artifacts/ats-storage/${new Date().toISOString().replace(/[:.]/g, '-')}`);
 await mkdir(dirname(output), { recursive: true });
 // 独占测试目录，禁止覆盖旧证据或接入真实用户数据目录。

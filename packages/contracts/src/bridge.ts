@@ -6,7 +6,7 @@ import type { WriteCommandOptions } from './envelope';
 import type { DesktopEvaluationBridge } from './evaluation';
 import type { CreateManualCronTaskInput, CronTaskDto, CronTaskListItem, UpdateCronTaskInput } from './cron-task';
 import type { JobQueryInput, JobQueryResult } from './job-query';
-import type { JobCollectionInput, JobCollectionTask, RecruitmentSource } from './job-collection';
+import type { CandidatePage, CandidateQuery, JobCollectionInput, JobCollectionTask, RecruitmentSource } from './job-collection';
 
 /** Agent 确认级别；完全信任仍受场景白名单、Schema、资源授权与幂等约束。 */
 export type ConfirmationMode = 'always_confirm' | 'allow_low_risk' | 'fully_trusted';
@@ -266,7 +266,8 @@ export interface WorkspaceBridge {
   UpsertJob: (job: JobDto, expectedRevision?: number, options?: WriteCommandOptions) => Promise<{ id: string; revision: number }>;
   /** 查询岗位库当前页；条件、排序和总数均由业务 Worker 计算。 */
   QueryJobs: (query: JobQueryInput) => Promise<JobQueryResult>;
-  /** 采集独立于 Agent 对话；启动立即返回任务，轮询只读进度，取消保留已入库批次。 */
+  /** 只读候选池，按任务或跨任务分页，取消保留已确认批次。 */
+  QueryCandidates: (query: CandidateQuery) => Promise<CandidatePage>;
   ListRecruitmentSources: () => Promise<RecruitmentSource[]>;
   SetRecruitmentSourceEnabled: (sourceId: string, enabled: boolean, options?: WriteCommandOptions) => Promise<RecruitmentSource>;
   StartJobCollection: (input: JobCollectionInput, options?: WriteCommandOptions) => Promise<JobCollectionTask>;
@@ -316,7 +317,7 @@ export const BridgeNamespaces = {
     'CreateConversation', 'RenameConversation', 'SetConversationPinned', 'SetConversationArchived', 'DeleteConversation', 'DeleteArchivedConversations', 'OnConversationsChanged', 'AppendConversationMessages',
     'CompleteConversationMessage', 'RemoveConversationMessage', 'UpsertResume', 'RenameResume',
     'DeleteResume', 'UpsertJob', 'QueryJobs', 'SetJobFavorite', 'DeleteJob', 'DeleteJobs', 'UpsertApplication',
-    'ListRecruitmentSources', 'SetRecruitmentSourceEnabled', 'StartJobCollection', 'GetJobCollectionTask', 'CancelJobCollection',
+    'QueryCandidates', 'ListRecruitmentSources', 'SetRecruitmentSourceEnabled', 'StartJobCollection', 'GetJobCollectionTask', 'CancelJobCollection',
     'MoveApplicationStatus', 'DeleteApplication', 'GetProfiles', 'SaveProfiles', 'ReloadProfiles',
     'ImportAttachment', 'CleanupAttachments', 'GetRecoveryStatus', 'RecoverOperations', 'GetDatabaseRecoveryStatus',
     'RestoreLatestBackup', 'RestoreBackup', 'ExportRecoveryDiagnostic', 'CreateBackup', 'GetResumeRevisions', 'GetResumeRevision', 'RestoreResumeRevision', 'DeleteResumeRevision',

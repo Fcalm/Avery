@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { ValidateRegistry, ClassifyOutcome, JobCoverage, CoverageSummary, RegistryEligibility } from './ats-evaluation-report.mjs';
 
 const require = createRequire(import.meta.url);
-const { AtsSourceRunner, AtsFactStore, CreateSource } = require('../apps/backend/dist/electron/backend/ats/source-runner.js');
+const { AtsSourceRunner, AtsFactStore, CreateSource } = require('../apps/backend/dist/modules/jobs/adapters/ats/source-runner.js');
 const args = process.argv.slice(2);
 const positional = [];
 const options = {};

@@ -16,6 +16,13 @@ function StubStorage() {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('岗位采集条件的应用内缓存', () => {
+  it('匹配分仅筛选已入库岗位，不混入采集条件', () => {
+    StubStorage();
+    const conditions = ToggleJobCondition(DefaultJobConditions, 'score', '80');
+    SaveJobConditions(conditions);
+    expect(BuildJobLibraryQuery(LoadJobConditions(), 'all', 'matchScore', 1)).toMatchObject({ minMatchScore: 80, sort: 'matchScore' });
+    expect(BuildCollectPrompt(conditions)).toBe(BuildCollectPrompt(DefaultJobConditions));
+  });
   it('默认条件不限制岗位，具体条件映射到共享查询；四种视图仅改变状态条件', () => {
     expect(BuildJobLibraryQuery(DefaultJobConditions, 'all', 'created', 1)).toMatchObject({ channels: [], cities: [], keyword: '', page: 1, pageSize: 20 });
     for (const view of ['all', 'favorites', 'pending', 'applied'] as const) {

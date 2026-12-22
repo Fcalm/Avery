@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import type { CollectedJob } from '@avery/contracts';
-import { CollectBossJobsToLibrary } from '../../../apps/backend/src/electron/backend/job-collection-service';
+import { CollectBossJobsToLibrary } from '../../../apps/backend/src/modules/jobs/adapters/job-collection-service';
 
 // Node 的 Promise 定时器不受 Vitest 虚拟时钟控制；仅在虚拟时钟用例中改走可推进的全局定时器。
 vi.mock('node:timers/promises', async (importOriginal) => {
@@ -29,7 +29,6 @@ function Browser({ title = 'AI产品经理实习生', listTitle = title, tags = 
       return { status: 'succeeded', data: proposal.toolName === 'BrowserSnapshot' ? { refs: {}, pageRevision: 1 } : {} };
     }),
     EvaluateTrustedPage: vi.fn(async ({ expression }) => {
-      if (expression.includes("risk: 'verification'")) return { risk: null };
       if (expression.includes('.options-pages') && !infinite) return { hasNext };
       const currentId = Number(url.match(/id(\d+)\.html/)?.[1] ?? 1);
       const currentTitle = unknownFirstBatch && currentId <= batchSize ? 'AI产品经理' : title;
@@ -71,6 +70,25 @@ function Browser({ title = 'AI产品经理实习生', listTitle = title, tags = 
 }
 
 describe('BOSS采集条件与真实提取逻辑', () => {
+  it.each([
+    ['', 'BOSS_LIST_UNVERIFIED'],
+    ['请先登录后查看', 'BOSS_LOGIN_REQUIRED'],
+    ['请完成安全验证', 'BOSS_SITE_RISK_DETECTED'],
+    ['没有找到相关职位', null],
+  ] as const)('无卡片时区分空结果和未能读取的列表（%s）', async (body, code) => {
+    vi.useFakeTimers();
+    try {
+      const browser = Browser({ batchSize: 0, body });
+      const accept = vi.fn();
+      const pending = CollectBossJobsToLibrary(browser as never, { keyword: '产品', city: '广州',
+        signal: new AbortController().signal, deadline: Date.now() + 10000, accept });
+      const check = code ? expect(pending).rejects.toMatchObject({ code }) : expect(pending).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(3000);
+      await check;
+      expect(accept).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([false, true])('JD使用可见正文保留段落和列表换行，不保存被隐藏文本（新版详情=%s）', async (modernDetail) => {
     const browser = Browser({ modernDetail, jd: '工作职责设计产品跟进研发隐藏推荐文字', jdInnerText: '工作职责\r\n1. 设计产品  \r\n2. 跟进研发\r\n\r\n任职要求\r\n本科在读' });
     const entries: CollectedJob[] = [];

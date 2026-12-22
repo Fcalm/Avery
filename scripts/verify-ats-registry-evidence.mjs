@@ -3,8 +3,8 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 const require = createRequire(import.meta.url);
-const { AtsPublicTransport } = require('../apps/backend/dist/electron/backend/ats/public-transport.js');
-const { ParseMokaRecruitmentUrl } = require('../apps/backend/dist/electron/backend/ats/moka-discovery.js');
+const { AtsPublicTransport } = require('../apps/backend/dist/modules/jobs/adapters/ats/public-transport.js');
+const { ParseMokaRecruitmentUrl } = require('../apps/backend/dist/modules/jobs/adapters/ats/moka-discovery.js');
 const registry = JSON.parse(await readFile(new URL('../tests/fixtures/ats-sources-100.json', import.meta.url), 'utf8'));
 // 只调查既有企业的官方入口，不更换企业、不把失败样本换成成功样本。
 const investigations = [

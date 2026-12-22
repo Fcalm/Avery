@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserAutomationPort } from '../../../packages/agent-sdk/src';
-import { JobCollectionService } from '../../../apps/backend/src/electron/backend/job-collection-service';
+import { JobCollectionService } from '../../../apps/backend/src/modules/jobs/adapters/job-collection-service';
 
 function CreateBrowser(): BrowserAutomationPort {
   let currentUrl = 'https://www.zhipin.com/web/geek/job';

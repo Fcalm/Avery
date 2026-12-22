@@ -10,7 +10,7 @@ import { NormalizeFeishuJob } from './ats/feishu';
 import { CreateSource } from './ats/source-runner';
 import { AtsPublicTransport } from './ats/public-transport';
 import { AtsError, type NormalizedJob, type PublicTransport } from './ats/types';
-import { MatchesCollectionKeyword } from './job-collection-keyword';
+import { MatchesCollectionKeyword } from '../domain/job-collection-keyword';
 
 const PageSchema = z.object({ url: z.string().url(), ready: z.boolean(), risk: z.string().optional(), path: z.string().regex(/^[\w-]{1,100}$/).optional(), company: z.string().max(500).optional(), page: z.number().int().positive().optional(), total: z.number().int().nonnegative().max(100000).optional(), ids: z.array(z.string().regex(/^\d+$/)).max(100), titles: z.record(z.string(),z.string().max(300)).default({}) });
 export type FeishuBrowserPage = z.infer<typeof PageSchema>;
@@ -41,7 +41,7 @@ export const FeishuListExpression = `(() => {
 })()`;
 
 /** 浏览器只负责官网原生筛选后的列表；导航与定时授权仍走既有Prepare/Execute。 */
-export function CreateFeishuPageReader(browser: BrowserAutomationPort): FeishuPageReader {
+export function CreateFeishuPageReader(browser: BrowserAutomationPort, readyTimeoutMs = 15_000): FeishuPageReader {
   return async (url, signal, deadline) => {
     const expected = new URL(url);
     if (expected.protocol !== 'https:' || !/(?:^|\.)(?:jobs\.feishu\.cn|jobs\.larkoffice\.com)$/.test(expected.hostname) || expected.username || expected.password || expected.port && expected.port !== '443') throw new AtsError('SOURCE_ACCESS_DENIED', 'Unsupported Feishu browser origin.');
@@ -51,16 +51,16 @@ export function CreateFeishuPageReader(browser: BrowserAutomationPort): FeishuPa
     if (proposal.forceConfirmation) throw new AtsError('BROWSER_CONFIRMATION_REQUIRED', 'Feishu collection navigation requires confirmation.');
     const result = await browser.Execute({ proposal, signal, deadline });
     if (result.status !== 'succeeded') throw new AtsError('BROWSER_STATUS_UNKNOWN', 'Feishu navigation outcome is unknown.');
-    const until = Math.min(deadline, Date.now() + 15000);
-    do {
-      Check(signal, deadline);
-      const state = PageSchema.parse(await browser.EvaluateTrustedPage({ site: 'feishu', expectedOrigin: expected.origin, expression: FeishuListExpression, signal, deadline }));
+    const until = Math.min(deadline, Date.now() + readyTimeoutMs);
+    while (Date.now() < until) {
+      Check(signal, until);
+      const state = PageSchema.parse(await browser.EvaluateTrustedPage({ site: 'feishu', expectedOrigin: expected.origin, expression: FeishuListExpression, signal, deadline: until }));
       const actual = new URL(state.url);
       if (actual.origin !== expected.origin) throw new AtsError('SOURCE_ACCESS_DENIED', 'Feishu page changed origin.');
       if (state.risk) throw new AtsError('SOURCE_LOGIN_REQUIRED', 'Feishu recruitment page requires login or verification.');
       if (state.ready && state.page === Number(expected.searchParams.get('current') ?? '1') && actual.searchParams.get('keywords') === expected.searchParams.get('keywords')) return state;
-      await Delay(300, undefined, { signal });
-    } while (Date.now() < until);
+      await Delay(Math.max(0, Math.min(300, until - Date.now())), undefined, { signal });
+    }
     throw new AtsError('SOURCE_TIMEOUT', 'Feishu job list did not become ready; no empty result was assumed.');
   };
 }
@@ -98,7 +98,10 @@ export class FeishuBrowserCollector {
     finally { await unlink(temporary).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; }); }
   }
   async Run(input: { source: RecruitmentSource; request: JobCollectionRequest; readPage: FeishuPageReader; signal: AbortSignal; deadline: number; accept(job: NormalizedJob): Promise<boolean> }): Promise<{ received: number; complete: boolean; errors: string[] }> {
-    const { source, request, signal, deadline } = input, cache = await this.Load(request.refresh);
+    const { source, request, deadline } = input;
+    const sourceTimeout = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+    const signal = AbortSignal.any([input.signal, sourceTimeout]);
+    const cache = await this.Load(request.refresh);
     let total: number | undefined, received = 0; const seen = new Set<string>(), errors: string[] = [];
     try {
     for (let index = 1; ; index++) {
@@ -133,11 +136,14 @@ export class FeishuBrowserCollector {
         for (const job of jobs) {
           Check(signal, deadline); received++;
           if (job.status === 'rejected') { if (errors.length < 10) errors.push(job.reason instanceof Error ? job.reason.message : 'Feishu detail failed.'); continue; }
-          if (job.value.status === 'open' && !await input.accept(job.value)) return { received, complete: false, errors };
+          if (!await input.accept(job.value)) return { received, complete: false, errors };
         }
       }
       if (seen.size >= total) return { received, complete: !errors.length, errors };
     }
+    } catch (error) {
+      if (sourceTimeout.aborted && !input.signal.aborted) throw new AtsError('SOURCE_TIMEOUT', 'Feishu source deadline reached; already accepted jobs remain available.');
+      throw error;
     } finally {
       // 派生缓存按企业段统一落盘；避免每3个详情都重写整个缓存，业务岗位仍按原批次提交。
       await this.Persist();

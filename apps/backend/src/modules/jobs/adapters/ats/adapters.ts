@@ -1,3 +1,4 @@
+import { RecruitmentDeadline } from '../../domain/job-validity';
 import { createHash } from 'node:crypto';
 import { AtsError, type AtsAdapter, type AtsSource, type AtsType, type CollectionContinuation, type NormalizedJob, type ProbeResult, type PublicResponse, type PublicTransport, type QuarantinedJob, type SourceResult } from './types';
 import { CollectLegacyBeisen, ParseLegacyList } from './beisen-legacy';
@@ -50,8 +51,12 @@ function Normalize(source: AtsSource, probe: ProbeResult, raw: Row, at: string):
       const text = Text(typeof item === 'object' ? record.name ?? (structured || undefined) ?? record.address ?? record.label : item);
       return text ? [text] : [];
     });
+  // 北森新版按招聘类别路由，统一的 /jobdetail 在新版站点会落入“页面不存在”。
+  const category = Text(raw.CategoryId) ?? '';
+  const route = ({ '1': 'social', '2': 'campus', '3': 'intern' } as Record<string, string>)[category]
+    ?? (/^\d+$/.test(category) ? category : undefined);
   const applicationUrl = beisen
-    ? new URL(`/jobdetail?jobAdId=${encodeURIComponent(Text(raw.Id) ?? id)}`, source.url).toString()
+    ? new URL(`/${route ? route + '/detail' : 'jobdetail'}?jobAdId=${encodeURIComponent(Text(raw.Id) ?? id)}`, source.url).toString()
     : `${(probe.recruitmentUrl ?? source.url).split('#')[0]}#/job/${encodeURIComponent(id)}`;
   const fields = {
     title, department: Text(beisen ? raw.Org ?? raw.Department : AsRecord(raw.department).name ?? raw.department), locations,
@@ -69,21 +74,26 @@ function Normalize(source: AtsSource, probe: ProbeResult, raw: Row, at: string):
   }
   return {
     ...fields, id: `${probe.ats}:${probe.tenant}:${id}`, sourceId: source.id, ats: probe.ats, tenant: probe.tenant,
-    atsJobId: id, company: source.company, sourceUrl: source.url, applicationUrl,
-    jobType: beisen ? /实习/.test(Text(raw.Category) ?? '') ? 'intern' : /校园|校招/.test(Text(raw.Category) ?? '') ? 'campus_recruitment' : /社会|社招/.test(Text(raw.Category) ?? '') ? 'social_recruitment' : undefined
+    atsJobId: id, company: probe.companyName ?? source.company, sourceUrl: source.url, applicationUrl,
+    deadline: RecruitmentDeadline(beisen ? raw.EndTimeInt : raw.validThrough)
+      ?? RecruitmentDeadline(beisen ? raw.EndTime : raw.deadline ?? raw.endDate ?? raw.expireAt),
+    longTerm: beisen && raw.Channel4IsLong === true,
+    jobType: beisen ? /实习/.test([Text(raw.Category), Text(raw.Kind)].join(' ')) ? 'intern' : /校园|校招/.test(Text(raw.Category) ?? '') ? 'campus_recruitment' : /社会|社招/.test(Text(raw.Category) ?? '') ? 'social_recruitment' : undefined
       : raw.commitment === '实习' || raw.commitment === 3 ? 'intern' : probe.mode === 'campus' ? 'campus_recruitment' : 'social_recruitment',
     salary: Text(beisen ? raw.Salary : raw.salary) ?? (!beisen && typeof raw.minSalary === 'number' && typeof raw.maxSalary === 'number' ? `${raw.minSalary}-${raw.maxSalary}K` : undefined),
     education: Text(beisen ? raw.Degree : raw.education),
-    experience: Text(beisen ? raw.YearsOfWorking : raw.minExperience !== undefined ? `${String(raw.minExperience)}${raw.maxExperience === undefined ? '' : `-${String(raw.maxExperience)}`}年` : undefined),
+    // Moka 在无经验要求时返回两个 null，不能把它们拼成“null-null年”。
+    experience: beisen ? Text(raw.YearsOfWorking) : Text(raw.minExperience) === undefined ? undefined
+      : `${Text(raw.minExperience)}${Text(raw.maxExperience) === undefined ? '' : `-${Text(raw.maxExperience)}`}年`,
     publishedAt: DateText(beisen ? raw.PostDate : raw.publishedAt ?? raw.createdAt),
     updatedAt, fieldIssues, rawHash: Hash(fields), firstSeenAt: at, lastSeenAt: at,
-    status: beisen ? raw.Status === 1 ? 'open' : 'unknown' : raw.status === 'closed' ? 'closed' : raw.status === 'open' ? 'open' : 'unknown',
+    status: beisen ? raw.Status === 1 ? 'open' : raw.Status === 0 ? 'closed' : 'unknown' : raw.status === 'closed' ? 'closed' : raw.status === 'open' ? 'open' : 'unknown',
   };
 }
 
 type Page = { rows: unknown[]; count?: number };
 async function CollectPages(source: AtsSource, probe: ProbeResult, page: (index: number) => Promise<Page>, continuation?: CollectionContinuation): Promise<Pick<SourceResult, 'jobs' | 'quarantine' | 'snapshotStatus' | 'errors' | 'receivedCount' | 'continuation' | 'publicJobCount'>> {
-  const signature = JSON.stringify([probe.ats, probe.tenant, probe.portalId, probe.orgId, probe.siteId, probe.mode]);
+  const signature = JSON.stringify([2, probe.ats, probe.tenant, probe.portalId, probe.orgId, probe.siteId, probe.mode]);
   const firstPage = await page(1);
   const firstPageHash = createHash('sha256').update(JSON.stringify(firstPage)).digest('hex');
   // 每段重新验证第一页与总数；租户、列表或检查点过期时从头开始，不拼接不同快照。
@@ -156,7 +166,11 @@ export class BeisenCareerAdapter implements AtsAdapter {
       ParseLegacyList(list.body, list.url);
       return { ats: this.ats, tenant: new URL(list.url).hostname, protocol: 'beisen_cms', listUrl: list.url, listHtml: list.body, transport: 'public_portal_html' };
     }
-    return { ats: this.ats, tenant: new URL(response.url).hostname, portalId: match[1], transport: 'public_portal_json' };
+    const site = response.body.match(/"SiteName"\s*:\s*"([^"\\]{1,150})"/)?.[1]?.trim();
+    const company = site?.replace(/(?:校园|社会)?招聘(?:门户|官网|网站|平台)?(?:[（(]校招[）)])?$/, '').trim();
+    return { ats: this.ats, tenant: new URL(response.url).hostname, portalId: match[1],
+      companyName: company && (source.company.includes(company) || company.endsWith('有限公司')) ? company : undefined,
+      transport: 'public_portal_json' };
   }
   async collect(source: AtsSource, probe: ProbeResult, transport: PublicTransport, signal: AbortSignal, continuation?: CollectionContinuation) {
     if (probe.protocol === 'beisen_cms') return CollectLegacyBeisen(source, probe, {

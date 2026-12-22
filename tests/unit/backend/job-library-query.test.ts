@@ -1,8 +1,8 @@
 import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ParseJobQuery, type JobQueryInput } from '@avery/contracts';
-import { JobRepository } from '../../../apps/backend/src/electron/repositories/job-repository';
-import { MonthlySalaryMinimum } from '../../../apps/backend/src/electron/repositories/job-query';
+import { JobRepository } from '../../../apps/backend/src/modules/jobs/adapters/job-repository';
+import { MonthlySalaryMinimum } from '../../../apps/backend/src/modules/jobs/domain/job-filter';
 import { CreateBackend, ReadOnlyChannels, WriteCommandChannels } from '../../../apps/backend/src/router';
 
 const Database = createRequire(import.meta.url)('better-sqlite3');

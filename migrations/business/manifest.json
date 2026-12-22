@@ -20,6 +20,8 @@
     { "version": 18, "name": "v18-agent-image-links", "file": "v18-agent-image-links.sql", "kind": "sql", "checksumSeed": "avery-agent-image-links-v1" },
     { "version": 19, "name": "v19-conversation-retention", "file": "v19-conversation-retention.sql", "kind": "sql", "checksumSeed": "avery-conversation-retention-v1" },
     { "version": 20, "name": "v20-remove-job-match-score", "file": "v20-remove-job-match-score.sql", "kind": "sql", "checksumSeed": "avery-remove-job-match-score-v1" },
-    { "version": 21, "name": "v21-cron-task-execution", "file": "v21-cron-task-execution.sql", "kind": "sql", "checksumSeed": "avery-cron-task-execution-v1" }
+    { "version": 21, "name": "v21-cron-task-execution", "file": "v21-cron-task-execution.sql", "kind": "sql", "checksumSeed": "avery-cron-task-execution-v1" },
+    { "version": 22, "name": "v22-job-candidates", "file": "v22-job-candidates.sql", "kind": "sql", "checksumSeed": "avery-job-candidates-v1" },
+    { "version": 23, "name": "v23-job-decisions", "file": "v23-job-decisions.sql", "kind": "sql", "checksumSeed": "avery-job-decisions-v1" }
   ]
 }

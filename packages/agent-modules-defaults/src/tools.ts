@@ -305,20 +305,20 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: () => ['resume:export'], requiredResources: ['bound_resume'], allowedScenarios: ['application'],
     },
     {
-      definition: CreateDefinition('CollectJobs', 'Collect real jobs directly into the persistent library; no bound resume, application or messaging. BOSS requires keyword, city and the authorized personal browser. company_website uses enabled maintained sources; omit sourceIds for all, never invent IDs. campus_aggregator searches cached sma-wiki announcements using company, graduationYear, batch, city and keyword, then collects from supported ATS (Beisen, Moka, Hotjob, Feishu). Unreadable, unsupported or WeChat entries are skipped with counts/reasons, not saved as jobs or leads. Third-party summaries, deadlines and cohort labels are not official job facts. Uses valid caches unless refresh=true. Returns actual inserted/existing counts and a bounded summary. Afterwards use ReadJobs count/brief to select candidates, not SaveJob. Example: {"channel":"campus_aggregator","graduationYear":2027,"city":"上海","keyword":"产品","targetCount":20}.', {
+      definition: CreateDefinition('CollectJobs', 'Collect real jobs into the candidate pool only; no bound resume, application or messaging. BOSS requires keyword, city and the authorized personal browser. company_website uses enabled maintained sources; omit sourceIds for all, never invent IDs. campus_aggregator searches cached sma-wiki announcements using company, graduationYear, batch, city and keyword, then collects from supported ATS (Beisen, Moka, Hotjob, Feishu). Unreadable, unsupported or WeChat entries are skipped with counts/reasons, not saved as jobs or leads. Third-party summaries, deadlines and cohort labels are not official job facts. Uses valid caches unless refresh=true. Returns actual inserted/existing counts and a bounded summary. Use ReadJobs with the returned taskId to inspect candidates, then EvaluateJobs for analysis and saving. Do not use SaveJob. Example: {"channel":"campus_aggregator","graduationYear":2027,"city":"上海","keyword":"产品","targetCount":20}.', {
         type: 'object', properties: {
           channel: { type: 'string', enum: ['boss_zhipin', 'company_website', 'campus_aggregator'], description: 'BOSS, maintained company sources, or campus announcements that discover supported ATS entry points.' },
           keyword: { type: 'string', maxLength: 500, description: 'Job keyword, e.g. 产品经理. Required and nonempty for BOSS; optional for company websites.' },
           keywordScope: { type: 'string', enum: ['all','title'], default: 'all', description: 'Use title when the user specifies a job role: only job names may match. all (default) also matches company and JD. Feishu can prune nonmatching titles before detail requests.' },
-          targetCount: { type: 'integer', minimum: 1, maximum: 1000, default: 100, description: 'Target number of unique jobs successfully stored or already in the library. Default 100, maximum 1000.' },
+          targetCount: { type: 'integer', minimum: 1, maximum: 1000, default: 100, description: 'Target number of distinct candidates, excluding saved jobs. Default 100, maximum 1000.' },
           jobSeekingTypes: { type: 'array', maxItems: 3, uniqueItems: true, items: { type: 'string', enum: ['intern', 'campus_recruitment', 'social_recruitment'] }, description: 'OR within job types. Omit or [] for unrestricted on BOSS/company sources; campus_aggregator defaults to officially classified campus or internship jobs and skips unknown types.' },
           educations: { type: 'array', maxItems: 4, uniqueItems: true, items: { type: 'string', enum: ['college', 'bachelor', 'master', 'doctor'] }, description: 'Education requirements. Omit or [] for unrestricted. AND with keyword and job type.' },
-          city: { type: 'string', minLength: 1, maxLength: 100, description: 'Chinese city, e.g. 上海 or 全国. Required for BOSS. ATS jobs must explicitly list the requested city.' },
+          city: { type: 'string', minLength: 1, maxLength: 100, description: 'Chinese city, e.g. 上海 or 全国. Required for BOSS. All jobs must explicitly list the requested city.' },
           company: { type: 'string', minLength: 1, maxLength: 200, description: 'Company name filter for campus_aggregator only.' },
-          graduationYear: { type: 'integer', minimum: 2020, maximum: 2100, description: 'Graduating year, e.g. 2027, for campus announcement discovery only. Explicitly expired cohorts/batches through 2026 are removed even when this is omitted; mixed/new/unknown cohorts are retained. Official titles explicitly marked expired are excluded at import. Third-party cohort labels are not official job eligibility.' },
+          graduationYear: { type: 'integer', minimum: 2020, maximum: 2100, description: 'Graduating year, e.g. 2027, for campus announcement discovery only. Explicitly expired cohorts/batches through 2026 are removed even when this is omitted; mixed/new/unknown cohorts are retained. Official postings with explicitly conflicting cohorts are excluded before staging. Third-party cohort labels are not official job eligibility.' },
           batch: { type: 'string', minLength: 1, maxLength: 100, description: 'Campus announcement batch substring, e.g. 秋招 or 提前批. campus_aggregator only.' },
           refresh: { type: 'boolean', default: false, description: 'Refresh cached source data. Omit to reuse valid cache.' },
-          browserFallback: { type: 'boolean', default: false, description: 'Allow the selected authorized browser to read Feishu lists rejected by HTTP. Scripts use native keyword search and pagination; details are fetched in bounded batches. Reserves the browser, requires navigation authorization for unattended runs. Omit for HTTP-only collection.' },
+          browserFallback: { type: 'boolean', default: false, description: 'Use the selected browser to read Feishu lists rejected by HTTP. Scripts use native keyword search and pagination; details are fetched in bounded batches. Reserves the browser. Omit for HTTP-only collection.' },
           sourceIds: { type: 'array', minItems: 1, maxItems: 1000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 }, description: 'Optional existing enabled company source IDs. Omit to use all enabled sources. Do not supply for BOSS.' },
         }, required: ['channel'], additionalProperties: false,
         allOf: [
@@ -327,35 +327,61 @@ function BuildRegistry(): RegisteredAgentTool[] {
         ],
       }),
       timeoutMs: 1_800_000, isConcurrencySafe: false, sideEffect: 'local_write', risk: 'low', confirmation: 'scenario_policy', idempotency: 'required', allowedScenarios: ['application'],
-      resourceKeys: (input) => input.channel === 'boss_zhipin' || input.browserFallback === true ? ['jobs:library', 'jobs:collection', 'browser:avery-default'] : ['jobs:library', 'jobs:collection'],
+      resourceKeys: (input) => input.channel === 'boss_zhipin' || input.browserFallback === true ? ['jobs:candidates', 'jobs:collection', 'browser:avery-default'] : ['jobs:candidates', 'jobs:collection'],
       limits: { timeoutMs: 1_800_000, maxInputBytes: 131072, maxOutputBytes: 131072 },
     },
     {
-      definition: CreateDefinition('ReadJobs', 'Read the local job library without collecting or applying. For broad searches use detailLevel=count, refine filters, then read brief candidates (default; no JD or URL). summary adds a short JD and URL. detail requires jobId and returns JD in recoverable segments. Each response has a total character budget; maxResults is an upper bound. Reuse nextCursor with identical filters, detailLevel and maxResults; with jobId it continues that job detail. Do not exhaust all pages just to filter in the model. truncatedFields lists shortened fields.', {
+      definition: CreateDefinition('EvaluateJobs', 'Commit one batch from ReadJobs(taskId) using profile and JD. For valid jobs send matchScore and recommendation only. For invalid jobs send reason and evidence only. Cumulative saved and excluded counts. Read the first page again for remaining candidates.', {
         type: 'object', properties: {
-          jobId: { type: 'string', minLength: 1, maxLength: 200, description: 'One persisted job ID, separately from list filters. May use its nextCursor to continue JD.' },
+          taskId: { type: 'string', pattern: '^collection-[a-f0-9-]{36}$' },
+          items: { type: 'array', minItems: 1, maxItems: 15, items: {
+            type: 'object', properties: {
+              jobId: { type: 'string', minLength: 1, maxLength: 200 },
+              valid: { type: 'boolean', description: 'Default true. Missing dates, major, degree and cohort mismatch are valid.' },
+              matchScore: { type: 'integer', minimum: 0, maximum: 100 },
+              recommendation: { type: 'string', minLength: 20, maxLength: 500, description: '80-150 Chinese characters on fit, gaps and advice.' },
+              reason: { type: 'string', enum: ['closed', 'expired'] },
+              evidence: { type: 'string', minLength: 4, maxLength: 500, description: 'Literal quote of closure or expired period from the JD or title.' },
+            }, required: ['jobId', 'valid'], additionalProperties: false,
+          } },
+        }, required: ['taskId', 'items'], additionalProperties: false,
+      }),
+      timeoutMs: 30000, isConcurrencySafe: false, sideEffect: 'local_write', risk: 'low', confirmation: 'scenario_policy', idempotency: 'required',
+      allowedScenarios: ['application'], resourceKeys: () => ['jobs:candidates', 'jobs:library'],
+      limits: { maxInputBytes: 65536, maxOutputBytes: 32768 },
+    },
+    {
+      definition: CreateDefinition('ReadJobs', 'Query saved jobs in the local library, including filtered lists and individual details. Pass taskId to read the separate candidate pool without library filters.', {
+        type: 'object', properties: {
+          taskId: { type: 'string', pattern: '^collection-[a-f0-9-]{36}$', description: 'CollectJobs task ID for candidate list or detail. Omit to read saved jobs.' },
+          jobId: { type: 'string', minLength: 1, maxLength: 200, description: 'Job id for detail mode. Omit list filters when reading one job.' },
           detailLevel: { type: 'string', enum: ['count', 'brief', 'summary', 'detail'], description: 'count: total only; brief: compact candidates (default); summary: short JD; detail: one jobId, paginated JD (default with jobId).' },
           channel: { type: 'string', enum: ['boss_zhipin', 'company_website', 'other'] },
           keyword: { type: 'string', maxLength: 500, description: 'Search job title, company and JD.' },
           maxResults: { type: 'integer', minimum: 1, maximum: JobLibraryReadLimits.maxCount, default: JobLibraryReadLimits.defaultCount, description: 'Maximum jobs in this response, default 20 and at most 100. Keep unchanged when using nextCursor.' },
           cursor: { type: 'string', minLength: 1, maxLength: 500, description: 'Exact nextCursor from the preceding result; do not construct or edit it.' },
-          cities: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 100 } },
+          cities: { type: 'array', maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 100 }, description: 'Match any listed city. Omit or [] for unrestricted.' },
           jobSeekingTypes: { type: 'array', maxItems: 3, items: { type: 'string', enum: ['intern', 'campus_recruitment', 'social_recruitment'] } },
           educations: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['college', 'bachelor', 'master', 'doctor'] } },
-          view: { type: 'string', enum: ['all', 'favorites', 'pending', 'applied'] }, sort: { type: 'string', enum: ['created', 'salary'] },
-        }, additionalProperties: false,
+          view: { type: 'string', enum: ['all', 'favorites', 'pending', 'applied'], description: 'Library view, default all.' }, minMatchScore: { type: 'integer', minimum: 0, maximum: 100 }, sort: { type: 'string', enum: ['created', 'salary', 'matchScore'], description: 'Sort by collection time, match score or salary, default created.' },
+        },
+        allOf: [
+          { if: { required: ['jobId'] }, then: { properties: { detailLevel: { const: 'detail' } }, not: { anyOf: ['channel', 'keyword', 'cities', 'jobSeekingTypes', 'educations', 'view', 'sort'].map((name) => ({ required: [name] })) } } },
+          { if: { properties: { detailLevel: { const: 'detail' } }, required: ['detailLevel'] }, then: { required: ['jobId'] } },
+          { if: { properties: { detailLevel: { const: 'count' } }, required: ['detailLevel'] }, then: { not: { required: ['cursor'] } } },
+        ], additionalProperties: false,
       }),
       timeoutMs: 10000, isConcurrencySafe: true, sideEffect: 'none', risk: 'low', confirmation: 'never', idempotency: 'not_needed',
-      allowedScenarios: ['default', 'application'], resourceKeys: () => ['jobs:library'], limits: { maxRecords: JobLibraryReadLimits.maxCount, maxOutputBytes: 524288 },
+      allowedScenarios: ['default', 'application'], resourceKeys: input => [input.taskId ? 'jobs:candidates' : 'jobs:library'], limits: { maxRecords: JobLibraryReadLimits.maxCount, maxOutputBytes: 524288 },
     },
     {
-      definition: CreateDefinition('ContactBossJobs', 'Contact 1 to 10 saved BOSS jobs as one confirmed serial batch in the authorized personal browser. The Host—not the model—loads trusted job URLs, verifies the target, records the preset greeting sent by BOSS when initial contact starts, optionally sends a frozen custom message and one authorized PNG/JPEG image, and prevents duplicate sends.', {
+      definition: CreateDefinition('ContactBossJobs', 'Start contact and send messages or images to saved BOSS jobs. Use when the user explicitly requests recruiter contact and the intended resume is bound.', {
         type: 'object', properties: {
           items: { type: 'array', minItems: 1, maxItems: 10, items: { oneOf: [
-            { type: 'object', properties: { jobId: { type: 'string', minLength: 1, maxLength: 200 }, message: { type: 'object', properties: { mode: { const: 'first_quick_phrase' } }, required: ['mode'], additionalProperties: false } }, required: ['jobId', 'message'], additionalProperties: false },
-            { type: 'object', properties: { jobId: { type: 'string', minLength: 1, maxLength: 200 }, message: { type: 'object', properties: { mode: { const: 'custom' }, text: { type: 'string', minLength: 1, maxLength: 1000 } }, required: ['mode', 'text'], additionalProperties: false } }, required: ['jobId', 'message'], additionalProperties: false },
+            { type: 'object', properties: { jobId: { type: 'string', minLength: 1, maxLength: 200, description: 'Saved BOSS job id, unique within this batch.' }, message: { type: 'object', properties: { mode: { const: 'first_quick_phrase', description: 'Use the initial account greeting, or its first quick phrase if no greeting was sent.' } }, required: ['mode'], additionalProperties: false } }, required: ['jobId', 'message'], additionalProperties: false },
+            { type: 'object', properties: { jobId: { type: 'string', minLength: 1, maxLength: 200, description: 'Saved BOSS job id, unique within this batch.' }, message: { type: 'object', properties: { mode: { const: 'custom' }, text: { type: 'string', minLength: 1, maxLength: 1000, description: 'Exact message text to send.' } }, required: ['mode', 'text'], additionalProperties: false } }, required: ['jobId', 'message'], additionalProperties: false },
           ] } },
-          imageAssetId: { type: 'string', minLength: 1, maxLength: 1000 },
+          imageAssetId: { type: 'string', minLength: 1, maxLength: 1000, description: 'Authorized PNG/JPEG attachment id or exported PNG fileId, shared by this batch.' },
         }, required: ['items'], additionalProperties: false,
       }),
       timeoutMs: 600_000, isConcurrencySafe: false, sideEffect: 'external_action', risk: 'high', confirmation: 'scenario_policy', idempotency: 'required', allowedScenarios: ['application'],
@@ -1128,14 +1154,11 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
   async function CollectJobs(context: ToolContext, callId: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const collection = context.ports.jobLibrary;
     if (!collection) return CreateToolResult(callId, { ok: false, code: 'RESOURCE_NOT_AUTHORIZED', message: 'Scripted job collection is unavailable in the current host.' });
-    if ((args.channel === 'boss_zhipin' || args.browserFallback === true) && context.unattended && (!context.browserTaskGrant || context.browserTaskGrant.revokedAt || !context.browserTaskGrant.allowNavigation)) {
-      return CreateToolResult(callId, { ok: false, code: 'BROWSER_CRON_SCOPE_DENIED', message: 'This CronTask has no active BrowserTaskGrant for job navigation.' }, { disposition: 'pause' });
-    }
     const idempotencyKey = CreateIdempotencyKey(context, 'CollectJobs', HashArguments({ callId, args }));
     const previous = await GetLedger(context).FindByIdempotencyKey(idempotencyKey);
     if (previous?.status === 'succeeded' && previous.receipt) return CreateToolResult(callId, {
       ok: true, replayed: true, taskId: previous.receipt.resourceIds.find((id) => id.startsWith('collection-')),
-      message: 'This collection already finished. Use ReadJobs to read the saved results; no collection was restarted.',
+      message: 'This collection already finished. Use ReadJobs with taskId to read the candidates; no collection was restarted.',
     }, { receipt: previous.receipt });
     const ledger = await StartLedger(context, 'CollectJobs', args, idempotencyKey);
     try {
@@ -1143,7 +1166,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
         signal: context.signal, deadline: context.deadline, ...(previous ? { reconcileOnly: true } : {}) });
       const ok = result.status === 'completed' || result.status === 'completed_with_shortage';
       const code = result.status === 'cancelled' ? 'CANCELLED' : result.status === 'timed_out' ? 'TIMEOUT' : 'JOB_COLLECTION_FAILED';
-      const receipt: ToolReceipt = { receiptId: `receipt-${randomUUID()}`, toolDefinitionId: 'CollectJobs', resourceIds: ['jobs:library', result.taskId], idempotencyKey };
+      const receipt: ToolReceipt = { receiptId: `receipt-${randomUUID()}`, toolDefinitionId: 'CollectJobs', resourceIds: ['jobs:candidates', result.taskId], idempotencyKey };
       await FinishLedger(context, ledger, ok ? 'succeeded' : 'failed', { receipt, ...(ok ? {} : { errorCode: code }) });
       return CreateToolResult(callId, { ok, ...result, ...(ok ? {} : { code }) }, { receipt });
     } catch (error) {
@@ -1151,6 +1174,25 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       const code = typeof value.code === 'string' ? value.code : 'JOB_COLLECTION_FAILED';
       await FinishLedger(context, ledger, 'failed', { errorCode: code });
       return CreateToolResult(callId, { ok: false, code, message: typeof value.message === 'string' ? value.message : 'Job collection failed.' });
+    }
+  }
+
+  async function EvaluateJobs(context: ToolContext, callId: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+    const port = context.ports.jobLibrary;
+    if (!port?.Evaluate) return CreateToolResult(callId, { ok: false, code: 'RESOURCE_NOT_AUTHORIZED', message: 'Job evaluation unavailable.' });
+    const idempotencyKey = CreateIdempotencyKey(context, 'EvaluateJobs', HashArguments(args));
+    const previous = await GetLedger(context).FindByIdempotencyKey(idempotencyKey);
+    if (previous?.status === 'succeeded') return CreateToolResult(callId, { ok: true, replayed: true }, { receipt: previous.receipt });
+    const ledger = await StartLedger(context, 'EvaluateJobs', args, idempotencyKey);
+    try {
+      const result = await port.Evaluate(args);
+      const receipt: ToolReceipt = { receiptId: `receipt-${randomUUID()}`, toolDefinitionId: 'EvaluateJobs',
+        resourceIds: ['jobs:library', String(args.taskId), ...result.items.filter(item => item.status === 'saved').map(item => 'jobs:' + item.jobId)], idempotencyKey };
+      await FinishLedger(context, ledger, 'succeeded', { receipt });
+      return CreateToolResult(callId, { ok: true, ...result }, { receipt });
+    } catch (error) {
+      await FinishLedger(context, ledger, 'failed', { errorCode: 'JOB_EVALUATION_FAILED' });
+      return CreateToolResult(callId, { ok: false, code: 'JOB_EVALUATION_FAILED', message: error instanceof Error ? error.message : 'Evaluation failed.' });
     }
   }
 
@@ -1225,7 +1267,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
 
   async function SaveJob(context: ToolContext, callId: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const fromCollection = typeof args.collectionId === 'string';
-    if (fromCollection) return CreateToolResult(callId, { ok: false, code: 'JOB_COLLECTION_EXPIRED', message: 'Temporary collection references are no longer supported. Use CollectJobs to save directly, then ReadJobs. Do not reconstruct old candidates from conversation text.' });
+    if (fromCollection) return CreateToolResult(callId, { ok: false, code: 'JOB_COLLECTION_EXPIRED', message: 'Temporary collection references are no longer supported. Use CollectJobs, then ReadJobs with taskId. Do not reconstruct old candidates from conversation text.' });
     const tracking = context.ports.applicationTracking;
     if (!fromCollection && !tracking) return CreateToolResult(callId, { ok: false, code: 'RESOURCE_NOT_AUTHORIZED', message: 'Job tracking is unavailable in the current host.' });
     const idempotencyKey = CreateIdempotencyKey(context, 'SaveJob', HashArguments(args));
@@ -1572,7 +1614,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       return CreateToolResult(callId, { ok: false, code: 'CANCELLED', message: 'Tool execution was cancelled.' });
     }
     const meta = GetToolMeta(toolName);
-    const timeoutMs = meta?.timeoutMs ?? 10000;
+    const timeoutMs = toolName === 'CollectJobs' && args.channel === 'campus_aggregator' ? CampusJobCollectionTimeoutMs : meta?.timeoutMs ?? 10000;
     const isWrite = writeTools.has(NormalizeToolName(toolName));
     const deadline = Math.min(context.deadline ?? Number.POSITIVE_INFINITY, Date.now() + timeoutMs);
     const remainingMs = Math.max(0, deadline - Date.now());
@@ -1774,6 +1816,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
           case 'UpdateCronTask': return await UpdateCronTask(executionContext, call.id, args);
           case 'DeleteCronTask': return await DeleteCronTask(executionContext, call.id, args);
           case 'CollectJobs': return await CollectJobs(executionContext, call.id, args);
+          case 'EvaluateJobs': return await EvaluateJobs(executionContext, call.id, args);
           case 'ReadJobs': return await ReadJobs(executionContext, call.id, args);
           case 'ContactBossJobs': return await ContactBossJobs(executionContext, call.id, args);
           case 'ReadApplicationStatus': return await ReadApplicationStatus(executionContext, call.id, args);

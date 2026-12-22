@@ -71,7 +71,7 @@ export const JobUpsertSchema = z.object({
   url: z.string().max(2000).optional(),
   jd: z.string().max(200000).optional(),
   deadline: z.number().int().positive().optional(),
-}).passthrough().transform(({ matchScore: _legacyMatchScore, match_score: _legacyMatchScoreColumn, ...job }) => job);
+}).passthrough().transform(({ assessment: _assessment, matchScore: _legacyMatchScore, match_score: _legacyMatchScoreColumn, ...job }) => job);
 
 /** 投递 upsert：id/jobId/resumeId 为结构必需；日期字段为 YYYY-MM-DD。 */
 export const ApplicationUpsertSchema = z.object({

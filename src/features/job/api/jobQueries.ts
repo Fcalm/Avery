@@ -1,7 +1,7 @@
 import { platformClient, Unwrap } from '../../../shared/platform/platformClient';
 import { useEffect, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { JobQueryInput } from '@avery/contracts';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { JobQueryInput, JobQueryResult } from '@avery/contracts';
 import type { Job } from '../../../types/domain';
 import { useWorkspaceData } from '../../workspace/api/useWorkspaceData';
 import { useWorkspaceMutation, type WorkspaceMutationHandlers } from '../../workspace/api/mutationHelper';
@@ -27,6 +27,22 @@ export function useJobLibraryQuery(input: JobQueryInput) {
     queryKey: ['workspace', 'job-query', input],
     queryFn: () => Unwrap(platformClient.workspace.QueryJobs(input)),
   });
+}
+
+/** 数量沿用服务器筛选与投递判定；只取一条记录，翻页、排序不重新统计，缓存随岗位查询统一失效。 */
+export function useJobLibraryViewCounts(input: JobQueryInput) {
+  const queries = useQueries({
+    queries: (['all', 'favorites', 'pending', 'applied'] as const).map((view) => {
+      const query: JobQueryInput = { ...input, view, page: 1, pageSize: 1, sort: 'created', sortDirection: 'desc' };
+      return {
+        queryKey: ['workspace', 'job-query', query],
+        queryFn: () => Unwrap(platformClient.workspace.QueryJobs(query)),
+        select: (result: JobQueryResult) => result.total,
+        staleTime: 30_000,
+      };
+    }),
+  });
+  return { all: queries[0].data, favorites: queries[1].data, pending: queries[2].data, applied: queries[3].data };
 }
 
 /** 创建或编辑岗位；成功后按服务器 revision 写回并置顶。 */

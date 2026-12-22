@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobCollectionInputSchema } from '@avery/contracts';
-import { CampusRecruitmentSource, CampusRecruitmentUrl, IsExpiredCampusRecruitment, ParseCampusManifest } from '../../../apps/backend/src/electron/backend/campus-recruitment-source';
-import type { PublicTransport } from '../../../apps/backend/src/electron/backend/ats/types';
+import { CampusRecruitmentSource, CampusRecruitmentUrl, ParseCampusManifest } from '../../../apps/backend/src/modules/jobs/adapters/campus-recruitment-source';
+import { IsExpiredCampusRecruitment } from '../../../apps/backend/src/modules/jobs/domain/campus-recruitment';
+import type { PublicTransport } from '../../../apps/backend/src/modules/jobs/adapters/ats/types';
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -19,6 +20,30 @@ const Input = (extra = {}) => JobCollectionInputSchema.parse({ channel: 'campus_
 const Signal = () => new AbortController().signal;
 
 describe('校招公告发现与缓存', () => {
+  it('日期在北京时间次日零点截止，旧公告不封禁同入口新批次，冲突日期只作线索', async () => {
+    const f = await Fixture();
+    f.request.mockImplementation(async url => ({ url, status: 200, body: url === CampusRecruitmentUrl ? Html() : JSON.stringify([
+      Row({ deadline: '2026/12/20', company: '旧批次' }), Row({ deadline: '招满为止', company: '补录' }),
+      Row({ deadline: '2026/12/21', appLink: 'https://last.zhiye.com/' }),
+      Row({ deadline: '2026/10/21', fullDate: '2026-12-01', appLink: 'https://conflict.zhiye.com/' }),
+    ]) }));
+    const source = new CampusRecruitmentSource(f.path, f.transport);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-21T23:59:59+08:00'));
+    try {
+      const first = await source.Discover(Input(), Signal());
+      expect(first.sources.map(s => s.company)).toContain('补录');
+      expect(first.discovery).toMatchObject({ sources: 3, reasons: { 公告已截止: 1 } });
+      now.mockReturnValue(Date.parse('2026-12-22T00:00:00+08:00'));
+      expect((await source.Discover(Input(), Signal())).discovery).toMatchObject({ sources: 2, cacheHit: true, reasons: { 公告已截止: 2 } });
+    } finally { now.mockRestore(); }
+  });
+  it('旧缓存缺少日期字段时重新下载，不允许 304 复用缺失数据', async () => {
+    const f = await Fixture();
+    await writeFile(f.path, JSON.stringify({ schemaVersion: 1, checkedAt: Date.now(), manifest: { ver: 'v1', files: ['p1.v1'], total: 1 },
+      files: { 'p1.v1': { rows: [{ company: '旧数据' }] } } }));
+    expect((await new CampusRecruitmentSource(f.path, f.transport).Discover(Input(), Signal())).discovery.cacheHit).toBe(false);
+    expect(f.request).toHaveBeenCalledTimes(2);
+  });
   it('公告岗位关键词预筛忽略大小写、空格和符号差异，不提前丢弃匹配企业入口', async () => {
     const f = await Fixture();
     f.request.mockImplementation(async url => ({ url, status: 200, body: url === CampusRecruitmentUrl ? Html() : JSON.stringify([

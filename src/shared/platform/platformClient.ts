@@ -95,6 +95,10 @@ export const platformClient = {
       if (!window.averyWindow?.OpenProviderDashboard) throw new AppError(ErrorCode.INTERNAL_ERROR, '请重启 Avery 后查看供应商控制台。');
       return Unwrap(window.averyWindow.OpenProviderDashboard(provider));
     }),
+    OpenJobLink: (url: string) => CallBridge(() => {
+      if (!window.averyWindow?.OpenJobLink) throw new AppError(ErrorCode.INTERNAL_ERROR, '请重启 Avery 桌面客户端后打开岗位链接。');
+      return Unwrap(window.averyWindow.OpenJobLink(url));
+    }),
     /** 系统剪贴板走主进程写入，避免依赖被桌面权限策略禁止的网页 API。 */
     WriteClipboardText: (text: string) => CallBridge(() => {
       if (!window.averyWindow) throw new AppError(ErrorCode.INTERNAL_ERROR, '请使用 Avery 桌面客户端复制。');
@@ -152,6 +156,7 @@ export const platformClient = {
     ListRecruitmentSources: () => CallBridge(() => RequireWorkspace().ListRecruitmentSources()),
     SetRecruitmentSourceEnabled: (id: string, enabled: boolean, options?: WriteCommandOptions) => CallBridge(() => RequireWorkspace().SetRecruitmentSourceEnabled(id, enabled, ResolveWriteOptions(options))),
     StartJobCollection: (input: Parameters<WorkspaceBridge['StartJobCollection']>[0], options?: WriteCommandOptions) => CallBridge(() => RequireWorkspace().StartJobCollection(input, ResolveWriteOptions(options))),
+    QueryCandidates: (query: Parameters<WorkspaceBridge['QueryCandidates']>[0]) => CallBridge(() => RequireWorkspace().QueryCandidates(query)),
     GetJobCollectionTask: (id?: string) => CallBridge(() => RequireWorkspace().GetJobCollectionTask(id)),
     CancelJobCollection: (id: string, options?: WriteCommandOptions) => CallBridge(() => RequireWorkspace().CancelJobCollection(id, ResolveWriteOptions(options))),
     GetStatus: () => CallBridge(() => RequireWorkspace().GetStatus()),

@@ -6,10 +6,12 @@ import { HotjobPublicAdapter } from './hotjob';
 import { FeishuPublicAdapter } from './feishu';
 import { AtsPublicTransport } from './public-transport';
 import { AtsError, type AtsAdapter, type AtsSource, type CollectionContinuation, type NormalizedJob, type PublicTransport, type QuarantinedJob, type SourceResult } from './types';
+import type { AtsCollectionOptions } from '../../application/job-collection-ports';
 
 export type JobChange = { id: string; event: 'NEW' | 'UPDATED' | 'UNCHANGED' | 'CLOSED'; rematch: boolean };
 export type SourceRun = SourceResult & { changes: JobChange[] };
 type StoredSourceRun = Omit<SourceRun, 'jobs' | 'quarantine' | 'continuation'> & {
+  validityVersion?: number;
   normalizedCount: number; quarantineCount: number;
   fieldQuality?: { present: Record<string, number>; issues: Record<string, number> };
 };
@@ -88,7 +90,8 @@ export class AtsFactStore {
       || Date.now() - Date.parse(run.finishedAt) > (partial ? Math.min(maxAgeMs, 15 * 60_000) : maxAgeMs)) return undefined;
     // 分段缓存只使用检查点中实际读到的集合，不混入同来源更早的未确认事实。
     const facts = partial ? this.state.continuations![source.id].jobs : Object.values(this.state.jobs).filter((job) => job.sourceId === source.id && job.status !== 'stale' && job.status !== 'closed');
-    if (facts.length !== run.normalizedCount) return undefined;
+    // 升级前的快照不含截止字段，北森旧链接也无法打开；首次查询强制刷新。
+    if (facts.length !== run.normalizedCount || run.validityVersion !== 1) return undefined;
     const { normalizedCount: _count, quarantineCount: _quarantine, fieldQuality: _quality, ...summary } = run;
     return structuredClone({ ...summary, jobs: facts, quarantine: [], changes: [], requestCount: 0, cacheHit: true,
       ...(partial ? { continuation: this.state.continuations![source.id] } : {}) });
@@ -137,7 +140,7 @@ export class AtsFactStore {
           lastProbeAt: result.startedAt, lastSuccessAt: result.health === 'healthy' || result.health === 'empty' || (result.health === 'partial' && result.jobs.length > 0) ? result.finishedAt : this.state.sources[source.id]?.lastSuccessAt, lastJobCount: result.jobs.length } },
         jobs: Object.fromEntries([...existing.filter((job) => job.sourceId !== source.id), ...snapshot.jobs].map((job) => [`${job.sourceId}:${job.id}`, job])),
         // 运行历史和隔离原始数据限量保留；岗位事实与来源登记不按此窗口删除。
-        sourceRuns: [...this.state.sourceRuns, { ...summary, normalizedCount: run.jobs.length, quarantineCount: run.quarantine.length, fieldQuality }].slice(-1000),
+        sourceRuns: [...this.state.sourceRuns, { ...summary, validityVersion: 1, normalizedCount: run.jobs.length, quarantineCount: run.quarantine.length, fieldQuality }].slice(-1000),
         jobQuarantine: [...this.state.jobQuarantine, ...result.quarantine].slice(-1000),
       };
       if (this.filePath) {
@@ -147,7 +150,10 @@ export class AtsFactStore {
         finally { await unlink(temporary).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; }); }
       }
       this.state = next;
-      return run;
+      // 仅同步本轮证实的关闭，失败或不完整的列表不能撤下未出现的候选。
+      const closed = new Set(snapshot.changes.filter(change => change.event === 'CLOSED').map(change => change.id));
+      for (const job of result.jobs) if (job.status === 'closed') closed.add(job.id);
+      return closed.size ? { ...run, closedIdentities: [...closed] } : run;
     });
     this.tail = work.catch(() => undefined);
     return work;
@@ -160,7 +166,7 @@ export class AtsSourceRunner {
     this.adapters = new Map(adapters.map((adapter) => [adapter.ats, adapter]));
   }
 
-  async Run(source: AtsSource, parentSignal?: AbortSignal, options?: { useCache?: boolean; refresh?: boolean; reusePartial?: boolean }): Promise<SourceRun> {
+  async Run(source: AtsSource, parentSignal?: AbortSignal, options?: AtsCollectionOptions): Promise<SourceRun> {
     parentSignal?.throwIfAborted();
     if (options?.useCache && !options.refresh) {
       const cached = await this.store.GetCached(source, 6 * 60 * 60_000, options.reusePartial);
@@ -169,7 +175,7 @@ export class AtsSourceRunner {
     }
     const started = Date.now();
     const startedAt = new Date(started).toISOString();
-    const signal = AbortSignal.any([AbortSignal.timeout(30_000), ...(parentSignal ? [parentSignal] : [])]);
+    const signal = AbortSignal.any([AbortSignal.timeout(options?.segmentTimeoutMs ?? 30_000), ...(parentSignal ? [parentSignal] : [])]);
     let requestCount = 0;
     const transport: PublicTransport = { Request: async (url, input) => {
       if (requestCount >= 30) throw new AtsError('SOURCE_REQUEST_LIMIT', 'Reached the 30-request source segment budget.');
@@ -190,7 +196,7 @@ export class AtsSourceRunner {
       if (!adapter) throw new AtsError('SOURCE_UNSUPPORTED', 'ATS adapter is unavailable.');
       const probe = await adapter.probe(source, transport, signal);
       result.transport = probe.transport;
-      const collected = await adapter.collect(source, probe, transport, signal, await this.store.GetContinuation(source.id));
+      const collected = await adapter.collect(source, probe, transport, signal, options?.refresh && options.useCache ? undefined : await this.store.GetContinuation(source.id));
       parentSignal?.throwIfAborted();
       if (signal.aborted && !collected.errors.some((error) => error.code === 'SOURCE_TIMEOUT')) signal.throwIfAborted();
       result = { ...result, ...collected, health: collected.jobs.length ? collected.snapshotStatus === 'complete' ? 'healthy' : 'partial' : 'empty' };

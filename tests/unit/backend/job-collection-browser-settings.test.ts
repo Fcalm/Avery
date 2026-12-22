@@ -2,9 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
-import { EgoBrowserRuntimeProvider } from '../../../apps/backend/src/electron/backend/ego-browser-runtime';
-import { BrowserExtensionBridge, BrowserExtensionProtocolRevision } from '../../../apps/backend/src/electron/backend/browser-extension-bridge';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
+import { EgoBrowserRuntimeProvider } from '../../../apps/backend/src/modules/browser/adapters/ego-browser-runtime';
+import { BrowserExtensionBridge, BrowserExtensionProtocolRevision } from '../../../apps/backend/src/modules/browser/adapters/browser-extension-bridge';
 
 describe('岗位页采集浏览器设置', () => {
   it('每次采集读取最新设置，Chrome、Edge、ego 连续切换时不借用其他浏览器在线连接', async () => {
@@ -43,6 +43,14 @@ describe('岗位页采集浏览器设置', () => {
       for (const engine of ['chrome', 'edge'] as const) expect(bridge.IsConnected(engine)).toBe(true);
       expect(bridge.IsConnected('ego')).toBe(false);
       expect(nativeStatus).toHaveBeenCalled();
+      settings.browserEngine = 'edge';
+      await host.WithCollectionBrowser('temporary-ego', async browser => {
+        expect(await browser.GetStatus()).toMatchObject({engine:'ego'});
+      }, 'ego');
+      expect(settings.browserEngine).toBe('edge');
+      await host.WithCollectionBrowser('restore-setting', async browser => {
+        expect(await browser.GetStatus()).toMatchObject({engine:'edge'});
+      });
       settings.browserEngine = 'ego';
       await expect(host.WithCollectionBrowser('failed-collection', async browser => {
         expect(await browser.GetStatus()).toMatchObject({ engine: 'ego' });

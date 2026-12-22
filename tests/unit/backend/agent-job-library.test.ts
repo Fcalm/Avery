@@ -3,11 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JobRepository } from '../../../apps/backend/src/electron/repositories/job-repository';
-import { JobLibraryCollectionService } from '../../../apps/backend/src/electron/backend/job-library-collection-service';
-import { CreateAgentJobLibrary } from '../../../apps/backend/src/electron/backend/agent-job-library';
-import { BuiltinRecruitmentSources } from '../../../apps/backend/src/electron/backend/recruitment-sources';
-import type { NormalizedJob, SourceResult } from '../../../apps/backend/src/electron/backend/ats/types';
+import { JobRepository } from '../../../apps/backend/src/modules/jobs/adapters/job-repository';
+import { CreateWorkspaceJobCollection } from '../../../apps/backend/src/modules/jobs/adapters/workspace-job-collection';
+import { CreateAgentJobLibrary } from '../../../apps/backend/src/modules/jobs/application/agent-job-library';
+import { BuiltinRecruitmentSources } from '../../../apps/backend/src/modules/jobs/adapters/recruitment-sources';
+import type { NormalizedJob, SourceResult } from '../../../apps/backend/src/modules/jobs/adapters/ats/types';
 import { CreateToolsModule } from '../../../packages/agent-modules-defaults/src/tools';
 import { CreateToolContext } from '../agent/test-helpers';
 
@@ -29,18 +29,23 @@ function Result(count = 12): SourceResult {
   return { sourceId: source.sourceId, ats: 'beisen', health: 'healthy', snapshotStatus: 'complete', transport: 'public_api',
     jobs: Jobs(count), quarantine: [], errors: [], startedAt: '2026-10-18T00:00:00Z', finishedAt: '2026-10-18T00:00:01Z', durationMs: 1000, requestCount: 1, receivedCount: count };
 }
-async function Fixture(overrides: Partial<ConstructorParameters<typeof JobLibraryCollectionService>[0]> = {}) {
+async function Fixture(overrides: Partial<Parameters<typeof CreateWorkspaceJobCollection>[0]> = {}) {
   const root = await mkdtemp(join(tmpdir(), 'avery-agent-job-library-'));
   close.push(() => rm(root, { recursive: true, force: true }));
   const db = new Database(':memory:'); close.push(() => db.close());
   db.exec(`CREATE TABLE jobs(id TEXT PRIMARY KEY, payload_json TEXT NOT NULL, is_favorite INTEGER NOT NULL, channel TEXT NOT NULL, deadline INTEGER, revision INTEGER, created_at INTEGER, updated_at INTEGER, deleted_at INTEGER);
     CREATE TABLE applications(id TEXT PRIMARY KEY, job_id TEXT, status TEXT);
     CREATE TABLE audit_events(id TEXT PRIMARY KEY, actor_type TEXT, action TEXT, entity_type TEXT, entity_id TEXT, metadata_json TEXT, created_at INTEGER);`);
+  db.exec(await readFile(join(process.cwd(), 'migrations/business/v22-job-candidates.sql'), 'utf8'));
+  db.exec(await readFile(join(process.cwd(), 'migrations/business/v23-job-decisions.sql'), 'utf8'));
   const repo = new JobRepository({ db });
   const run = vi.fn(async () => Result());
   const pageBrowser = vi.fn(async () => { throw new Error('不能重置Agent为页面采集浏览器'); });
-  const service = new JobLibraryCollectionService({ workspacePath: root, sources: [source], runner: { Run: run },
-    importJobs: async (batch) => repo.ImportCollectedJobs(batch), collectBoss: pageBrowser, ...overrides });
+  const service = CreateWorkspaceJobCollection({ workspacePath: root, sources: [source], runner: { Run: run },
+    stageCandidates: async (batch, taskId) => repo.StageCandidates(batch, taskId),
+    queryCandidates: async query => repo.QueryCandidates(query),
+    evaluateJobs: async input => repo.EvaluateJobs(input),
+    withdrawCandidates: async (ids, task) => repo.WithdrawCandidates(ids, task), collectBoss: pageBrowser, ...overrides });
   close.push(() => service.Close());
   const boss = vi.fn(async () => undefined);
   const port = CreateAgentJobLibrary({ collection: service, collectBoss: boss, query: async (query) => repo.QueryForAgent(query) });
@@ -48,6 +53,26 @@ async function Fixture(overrides: Partial<ConstructorParameters<typeof JobLibrar
 }
 
 describe('Agent持久岗位库端口', () => {
+  it('工作模式按 taskId 分批分析，重放不重复写入，已处理岗位不挤占下一页', async () => {
+    const { repo, port, service } = await Fixture();
+    const { taskId } = await service.CollectAndWait({ channel: 'company_website', targetCount: 12 }, {});
+    const context = CreateToolContext({ scenarioId: 'application', boundResume: null, ports: { ...CreateToolContext().ports, jobLibrary: port } });
+    const tools = CreateToolsModule(CreatePorts());
+    const submit = async (id: string, items: unknown[]) => JSON.parse((await tools.ExecuteToolCall({
+      id, type: 'function', function: { name: 'EvaluateJobs', arguments: JSON.stringify({ taskId, items }) },
+    }, context)).content);
+    const { items } = await port.Read({ taskId, maxResults: 10, detailLevel: 'summary' }) as any;
+    expect(items[0].jd.length).toBeGreaterThan(300);
+    const first = { jobId: items[0].jobId, valid: true, matchScore: 78, recommendation: '产品设计项目与岗位方向一致，建议补充用户访谈和原型迭代数据后投递。' };
+    expect(await submit('a', [first])).toMatchObject({ ok: true, saved: 1, remaining: 11 });
+    expect(await submit('b', [first])).toMatchObject({ ok: true, replayed: true });
+    expect(repo.Query({}).total).toBe(1);
+    expect(await port.Read({ taskId, maxResults: 1 })).toMatchObject({ total: 11, items: [{ jobId: items[1].jobId }] });
+    expect(await port.Read({ jobId: first.jobId })).toMatchObject({ items: [{ assessment: { matchScore: 78 } }] });
+    expect(await submit('c', [{ ...first, jobId: items[1].jobId, matchScore: 112 }])).toMatchObject({ ok: false });
+    expect(repo.Query({}).total).toBe(1);
+  });
+
   it('真实工具链采集12个直接入SQLite，摘要与页面统计一致；读取分页和详情不返回整库正文', async () => {
     const { service, repo, port, db } = await Fixture();
     const context = CreateToolContext({ scenarioId: 'application', boundResume: null, ports: { ...CreateToolContext().ports, jobLibrary: port } });
@@ -56,7 +81,15 @@ describe('Agent持久岗位库端口', () => {
     const collected = JSON.parse((await tools.ExecuteToolCall(call, context)).content);
     expect(collected).toMatchObject({ ok: true, requestedCount: 12, collected: 12, inserted: 12, existing: 0 });
     expect(collected).not.toHaveProperty('candidates');
-    expect((await service.GetJobCollectionTask(collected.taskId))?.collected).toBe(repo.Query({}).total);
+    const pool = repo.QueryCandidates({ taskId: collected.taskId, pageSize: 20 });
+    expect((await service.GetJobCollectionTask(collected.taskId))?.collected).toBe(pool.total);
+    expect(repo.Query({}).total).toBe(0);
+    const candidates = await port.Read({ taskId: collected.taskId, maxResults: 3 });
+    expect(candidates).toMatchObject({ total: 12, hasMore: true });
+    expect(candidates.items[0]).toMatchObject({ validity: 'uncertain', reason: 'missing_deadline' });
+    expect(await port.Read({ taskId: collected.taskId, jobId: pool.items[0].job.id })).toMatchObject({ total: 1 });
+    // 显式导入测试数据以独立验证正式库查询、投递状态和游标。
+    repo.ImportCollectedJobs(pool.items);
     const args = { channel: 'company_website' as const, keyword: '产品', maxResults: 5, detailLevel: 'summary' as const };
     const first = await port.Read(args) as any;
     const second = await port.Read({ ...args, cursor: first.nextCursor }) as any;
@@ -87,7 +120,9 @@ describe('Agent持久岗位库端口', () => {
 
   it('默认简表不带JD或URL；计数不返回岗位，字符预算续页不丢记录', async () => {
     const { port, repo } = await Fixture({ runner: { Run: async () => Result(100) } });
-    await port.Collect({ request: { channel: 'company_website', targetCount: 100 }, idempotencyKey: 'budget' });
+    const task = await port.Collect({ request: { channel: 'company_website', targetCount: 100 }, idempotencyKey: 'budget' });
+    const items = repo.QueryCandidates({ taskId: task.taskId, pageSize: 100 }).items;
+    for (let i = 0; i < items.length; i += 25) repo.ImportCollectedJobs(items.slice(i, i + 25));
     expect(await port.Read({ detailLevel: 'count' })).toMatchObject({ total: 100, mode: 'count', items: [], nextCursor: null });
     const first = await port.Read({}) as any;
     expect(first.items).toHaveLength(20); expect(first.detailLevel).toBe('brief');
@@ -127,6 +162,7 @@ describe('Agent持久岗位库端口', () => {
   it('游标绑定原筛选和数量；坏游标、混合详情参数拒绝，删除和到期岗位不可读', async () => {
     const { port, repo } = await Fixture();
     await port.Collect({ request: { channel: 'company_website', targetCount: 12 }, idempotencyKey: 'collect-cursor' });
+    repo.ImportCollectedJobs(repo.QueryCandidates({ pageSize: 12 }).items);
     const first = await port.Read({ maxResults: 5 }) as any;
     expect((await port.Read({ maxResults: 100 }) as any).items).toHaveLength(12);
     await expect(port.Read({ maxResults: 101 })).rejects.toThrow('maxResults');
@@ -147,26 +183,26 @@ describe('Agent持久岗位库端口', () => {
     const ready = new Promise<void>((resolve) => { started = resolve; });
     const gate = new Promise<void>((resolve) => { finish = resolve; });
     let repo!: JobRepository;
-    const writes = vi.fn(async (batch) => { started(); await gate; return repo.ImportCollectedJobs(batch); });
-    const fixture = await Fixture({ runner: { Run: async () => Result(50) }, importJobs: writes }); repo = fixture.repo;
+    const writes = vi.fn(async (batch, taskId) => { started(); await gate; return repo.StageCandidates(batch, taskId); });
+    const fixture = await Fixture({ runner: { Run: async () => Result(50) }, stageCandidates: writes }); repo = fixture.repo;
     let returned = false;
     const request = { channel: 'company_website' as const, targetCount: 50 };
     const work = fixture.port.Collect({ request, idempotencyKey: 'cancel-write', signal: controller.signal }).then((result) => { returned = true; return result; });
     await ready; controller.abort(); await Promise.resolve(); expect(returned).toBe(false);
     finish(); const result = await work;
     expect(result).toMatchObject({ status: 'cancelled', collected: 25, inserted: 25 });
-    expect(repo.Query({}).total).toBe(25); expect(writes).toHaveBeenCalledTimes(1);
+    expect(repo.QueryCandidates({}).total).toBe(25); expect(writes).toHaveBeenCalledTimes(1);
     expect(fixture.service.HasActiveTask()).toBe(false);
     expect(await fixture.port.Collect({ request, idempotencyKey: 'cancel-write' })).toMatchObject({ taskId: result.taskId, status: 'cancelled', collected: 25 });
     expect(writes).toHaveBeenCalledTimes(1);
   });
 
   it('BOSS复用Agent调用的浏览器执行器，不调用页面独占浏览器启动入口', async () => {
-    const { port, boss, pageBrowser } = await Fixture();
-    boss.mockImplementationOnce(async (input: any) => { await input.accept({ identity: 'boss_zhipin:one', platform: 'boss_zhipin', sourceId: 'boss_zhipin', originalJobId: 'one', sourceUrl: 'https://www.zhipin.com/', collectedAt: '2026-10-18T00:00:00Z', job: { id: 'job-boss-one', title: '产品经理', company: '测试企业', companySize: '20-99人', channel: 'boss_zhipin', favorite: false, city: '广州', experience: '', jd: '产品设计' } }); });
+    const { port, boss, pageBrowser, service } = await Fixture();
+    boss.mockImplementationOnce(async (input: any) => { await input.accept({ identity: 'boss_zhipin:one', platform: 'boss_zhipin', sourceId: 'boss_zhipin', originalJobId: 'one', sourceUrl: 'https://www.zhipin.com/', collectedAt: '2026-10-18T00:00:00Z', job: { id: 'job-boss-one', url: 'https://www.zhipin.com/job_detail/one.html', title: '产品经理', company: '测试企业', companySize: '20-99人', channel: 'boss_zhipin', favorite: false, city: '广州', experience: '', jd: '产品设计' } }); });
     expect(await port.Collect({ request: { channel: 'boss_zhipin', keyword: '产品', city: '广州', targetCount: 1 }, idempotencyKey: 'boss-1' })).toMatchObject({ collected: 1 });
     expect(boss).toHaveBeenCalledTimes(1); expect(pageBrowser).not.toHaveBeenCalled();
-    expect(await port.Read({ jobId: 'job-boss-one' })).toMatchObject({ items: [{ companySize: '20-99人' }] });
+    expect(await port.Read({ taskId: (await service.GetJobCollectionTask())!.taskId, jobId: 'job-boss-one' })).toMatchObject({ items: [{ companySize: '20-99人' }] });
   });
 
   it.each(['请先登录BOSS直聘', '个人浏览器未连接'])('BOSS不可用时保留具体失败原因：%s', async (message) => {
@@ -188,7 +224,7 @@ describe('Agent持久岗位库端口', () => {
     expect(fixture.repo.Query({}).total).toBe(0);
   });
 
-  it('服务重启保留已入库岗位和幂等任务；缺少原任务时只对账，不自动重采', async () => {
+  it('服务重启保留候选岗位和幂等任务；缺少原任务时只对账，不自动重采', async () => {
     const fixture = await Fixture();
     const request = { channel: 'company_website' as const, targetCount: 12 };
     const original = await fixture.port.Collect({ request, idempotencyKey: 'persisted' });
@@ -198,11 +234,13 @@ describe('Agent持久岗位库端口', () => {
     for (const task of stored.tasks) { delete task.request.refresh; delete task.request.browserFallback; delete task.request.keywordScope; }
     await writeFile(path, JSON.stringify(stored), 'utf8');
     const run = vi.fn(async () => Result());
-    const restarted = new JobLibraryCollectionService({ workspacePath: fixture.root, sources: [source], runner: { Run: run },
-      importJobs: async (batch) => fixture.repo.ImportCollectedJobs(batch), collectBoss: fixture.pageBrowser });
+    const restarted = CreateWorkspaceJobCollection({ workspacePath: fixture.root, sources: [source], runner: { Run: run },
+      stageCandidates: async (batch, taskId) => fixture.repo.StageCandidates(batch, taskId),
+    queryCandidates: async query => fixture.repo.QueryCandidates(query),
+    withdrawCandidates: async (ids, task) => fixture.repo.WithdrawCandidates(ids, task), collectBoss: fixture.pageBrowser });
     close.push(() => restarted.Close());
     expect(await restarted.CollectAndWait(request, { idempotencyKey: 'persisted', reconcileOnly: true })).toMatchObject({ taskId: original.taskId, collected: 12 });
-    expect(fixture.repo.Query({}).total).toBe(12); expect(run).not.toHaveBeenCalled();
+    expect(fixture.repo.QueryCandidates({}).total).toBe(12); expect(run).not.toHaveBeenCalled();
     await expect(restarted.CollectAndWait(request, { idempotencyKey: 'missing', reconcileOnly: true })).rejects.toMatchObject({ code: 'JOB_COLLECTION_TASK_MISSING' });
     expect(run).not.toHaveBeenCalled();
   });

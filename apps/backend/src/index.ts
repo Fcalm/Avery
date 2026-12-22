@@ -111,14 +111,18 @@ async function Bootstrap(): Promise<void> {
   const AssertCollectionBrowserAvailable = () => {
     if (evaluationService.HasActiveRuns()) throw Object.assign(new Error('测评运行时不能占用浏览器采集。'), { code: 'RESOURCE_LOCKED' });
   };
-  const jobCollection = new JobLibraryCollectionService({
+  const notifyWorkspaceChanged = () => PostMessage({kind:'event',channel:'workspace:changed',payload:{type:'external_workspace_changed'}});
+  const jobCollection = CreateWorkspaceJobCollection({
     workspacePath: currentWorkspacePath,
-    importJobs: (batch) => host.business.ImportCollectedJobs(batch),
+    stageCandidates: (batch, taskId) => host.business.StageCandidates(batch, taskId),
+    evaluateJobs: (input) => host.business.EvaluateJobs(input),
+    queryCandidates: (query) => host.business.QueryCandidates(query),
+    withdrawCandidates: (identities, expiredTask) => host.business.WithdrawCandidates(identities, expiredTask),
     collectBoss: (input) => {
       AssertCollectionBrowserAvailable();
-      return agent.WithCollectionBrowser(`job-collection-${randomUUID()}`, (browser: import('@avery/agent-sdk').BrowserAutomationPort) => CollectBossJobsToLibrary(browser, input));
+      return agent.WithCollectionBrowser(`job-collection-${randomUUID()}`, (browser: import('@avery/agent-sdk').BrowserAutomationPort) => CollectBossJobsToLibrary(browser, input), input.engine);
     },
-    withBrowser: (run) => { AssertCollectionBrowserAvailable(); return agent.WithCollectionBrowser(`job-collection-${randomUUID()}`, run); },
+    withBrowser: (run, engine) => { AssertCollectionBrowserAvailable(); return agent.WithCollectionBrowser(`job-collection-${randomUUID()}`, run, engine); },
   });
   await jobCollection.Initialize();
   agent.SetJobLibraryCollectionService(jobCollection, AssertCollectionBrowserAvailable);

@@ -116,8 +116,9 @@ export interface JobCollectionPort {
 /** Agent列表数量和正文长度集中配置；Host投影与工具Schema共用同一上限。 */
 export const JobLibraryReadLimits = { defaultCount: 20, maxCount: 100, summaryJdChars: 300, detailJdChars: 8000, responseChars: 12000 } as const;
 
-/** 持久化岗位库端口；采集与页面共用任务和入库语义，不返回会话临时候选。 */
+/** 持久化岗位库端口；采集与页面共用候选池，读取正式库时省略 taskId。 */
 export interface JobLibraryPort {
+  Evaluate?(input: Record<string, unknown>): Promise<{ saved: number; excluded: number; remaining: number; items: Array<{ jobId: string; status: string }> }>;
   Collect(input: {
     request: {
       channel: 'boss_zhipin' | 'company_website' | 'campus_aggregator'; keyword?: string; keywordScope?: 'all' | 'title'; targetCount?: number;
@@ -128,6 +129,7 @@ export interface JobLibraryPort {
     idempotencyKey: string; signal?: AbortSignal; deadline?: number; reconcileOnly?: boolean;
   }): Promise<{
     taskId: string; status: 'completed' | 'completed_with_shortage' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted';
+    destination?: 'candidate_pool'; uncertain?: number; skippedLibrary?: number; filtered?: Record<string, number>;
     requestedCount: number; collected: number; inserted: number; existing: number; failedWrites: number;
     scanned: number; skippedDeleted: number; warnings: string[];
     sourceCount?: number; warningCount?: number; truncated?: boolean;
@@ -136,12 +138,13 @@ export interface JobLibraryPort {
     sources: Array<{ sourceId: string; company: string; status: string; received: number; error?: string }>;
   }>;
   Read(input: {
+    taskId?: string;
     jobId?: string; channel?: 'boss_zhipin' | 'company_website' | 'other'; keyword?: string;
     maxResults?: number; cursor?: string; cities?: string[];
     detailLevel?: 'count' | 'brief' | 'summary' | 'detail';
     jobSeekingTypes?: Array<'intern' | 'campus_recruitment' | 'social_recruitment'>;
     educations?: Array<'college' | 'bachelor' | 'master' | 'doctor'>;
-    view?: 'all' | 'favorites' | 'pending' | 'applied'; sort?: 'created' | 'salary';
+    view?: 'all' | 'favorites' | 'pending' | 'applied'; sort?: 'created' | 'salary' | 'matchScore'; minMatchScore?: number;
   }): Promise<Record<string, unknown>>;
 }
 

@@ -103,6 +103,7 @@ const BossExtractDetailExpression = `(() => {
     industry: companyTags.find((item) => item && !readCompanySize(item)) || '',
     recruiter: clean((document.querySelector('.boss-info-attr') || document.querySelector('.job-boss-info'))?.querySelector('.name')?.textContent),
     recruitmentType: /实习生|实习岗位|\\b实习\\b/.test(pageText) ? 'intern' : /校招|校园招聘|应届|毕业生|管培生/.test(pageText) ? 'campus_recruitment' : 'social_recruitment',
+    closed: /职位已(?:关闭|下线|过期|停止招聘)|已停止招聘/.test(document.querySelector('.info-primary, .job-detail-header, .job-banner')?.innerText || ''),
     explicitRecruitmentType: readJobType(typeText, jd),
     url: location.href
   };
@@ -155,7 +156,8 @@ const BossRiskExpression = `(() => {
   if (/\\/web\\/user\\/(?:login|\\?ka=header-login)/i.test(url)) return { risk: 'login_required' };
   if (!expected && /访问过于频繁|操作过于频繁|请求过于频繁|访问频率过高/.test(text)) return { risk: 'rate_limit' };
   if (!expected && (/请完成安全验证|检测到异常访问|当前访问存在风险|账号(?:存在)?异常|账号访问受限/.test(text) || /403|forbidden|access denied/i.test(title))) return { risk: 'verification' };
-  return { risk: null };
+  if (!expected && /登录后(?:才可|可|才能)?查看(?:完整|更多)?(?:职位|岗位)|请先登录后查看/.test(text)) return { risk: 'login_required' };
+  return { risk: null, empty: /(?:暂时没有|没有找到|未找到|暂无)(?:符合条件的|相关的?|匹配的?)?(?:职位|岗位|搜索结果)/.test(text) };
 })()`;
 
 type TrustedBrowser = BrowserAutomationPort & {
@@ -171,6 +173,7 @@ type RawBossJob = {
   companySize?: unknown;
   city?: unknown;
   url?: unknown;
+  closed?: boolean;
   explicitRecruitmentType?: unknown;
 };
 
@@ -288,10 +291,11 @@ async function Evaluate<T>(browser: TrustedBrowser, expression: string, signal?:
   return await browser.EvaluateTrustedPage({ site: 'boss_zhipin', expression, signal, deadline }) as T;
 }
 
-async function AssertBossPage(browser: TrustedBrowser, signal?: AbortSignal, deadline?: number): Promise<void> {
-  const result = await Evaluate<{ risk?: unknown }>(browser, BossRiskExpression, signal, deadline);
-  if (result?.risk === 'login_required') throw new JobCollectionError('BOSS_LOGIN_REQUIRED', 'BOSS login is required before collecting jobs.');
+async function AssertBossPage(browser: TrustedBrowser, signal?: AbortSignal, deadline?: number): Promise<{ empty?: boolean }> {
+  const result = await Evaluate<{ risk?: unknown; empty?: boolean }>(browser, BossRiskExpression, signal, deadline);
+  if (result?.risk === 'login_required') throw new JobCollectionError('BOSS_LOGIN_REQUIRED', '请先在所选浏览器登录 BOSS 直聘，再重新采集。');
   if (result?.risk) throw new JobCollectionError('BOSS_SITE_RISK_DETECTED', `BOSS collection stopped because the page reported ${String(result.risk)}.`);
+  return { empty: result?.empty === true };
 }
 
 type BossNativeFilters = {
@@ -380,12 +384,16 @@ export async function CollectBossJobsToLibrary(browserPort: BrowserAutomationPor
     const native = internOnly ? await WaitBossNativeFilters(browser, input.signal, input.deadline, search) : undefined;
     const nativeIds = native ? new Set(native.jobIds) : undefined;
     const extracted = await ExtractBossList(browser, input.signal, input.deadline);
+    // 首屏没有卡片时复核延迟跳转与空结果提示，避免把验证页或加载失败当作来源耗尽。
+    if (page === 1 && !extracted.length && !(await AssertBossPage(browser, input.signal, input.deadline)).empty) {
+      throw new JobCollectionError('BOSS_LIST_UNVERIFIED', '未能确认 BOSS 直聘的搜索结果。请在所选浏览器检查登录、安全验证及页面加载情况后重试。');
+    }
     // 不将推荐区或其他列表的卡片当成当前筛选结果。
     const list = nativeIds ? extracted.filter((raw) => { const url = NormalizeUrl(raw.url); return url && nativeIds.has(SourceJobId(url)); }) : extracted;
     if (nativeIds && extracted.length && !list.length) throw new JobCollectionError('BOSS_FILTER_RESULTS_UNVERIFIED', 'BOSS 岗位卡片与已筛选列表的身份不一致，已停止采集。');
     if (!list.length) return;
     const fingerprint = list.map((item) => SourceJobId(NormalizeUrl(item.url) ?? '')).join('\n');
-    if (pages.has(fingerprint)) throw new JobCollectionError('BOSS_PAGINATION_STALLED', 'BOSS 返回重复列表页，已停止采集；已入库岗位保留。');
+    if (pages.has(fingerprint)) throw new JobCollectionError('BOSS_PAGINATION_STALLED', 'BOSS 返回重复列表页，已停止采集；已入池岗位保留。');
     pages.add(fingerprint);
     for (const raw of list) {
       const url = NormalizeUrl(raw.url);
@@ -403,7 +411,7 @@ export async function CollectBossJobsToLibrary(browserPort: BrowserAutomationPor
       if (!title || !company || !jd) { await Act('BrowserGoBack'); continue; }
       const entry: CollectedJob = {
         identity: `boss_zhipin:${originalJobId}`, platform: 'boss_zhipin', sourceId: 'boss_zhipin', originalJobId,
-        sourceUrl: search.toString(), collectedAt: new Date().toISOString(),
+        sourceUrl: search.toString(), collectedAt: new Date().toISOString(), sourceStatus: detail?.closed ? 'closed' : 'unknown',
         job: { id: `job-boss-${originalJobId}`, title, company, jd, favorite: false, channel: 'boss_zhipin',
           url: NormalizeUrl(detail?.url) ?? url, city: DecodeBossText(raw.city, 100),
           salary: DecodeBossText(detail?.salary || raw.salary, 100), experience: DecodeBossText(detail?.experience || raw.experience, 100),
@@ -432,7 +440,7 @@ export async function CollectBossJobsToLibrary(browserPort: BrowserAutomationPor
         if (state.hasMore === false && !state.loading) return;
         await Delay(Math.min(500, Remaining(input.deadline)), undefined, { signal: input.signal });
       }
-      if (!loaded) throw new JobCollectionError('BOSS_PAGINATION_STALLED', 'BOSS 滚动加载未返回新岗位，已停止采集；已入库岗位保留。');
+      if (!loaded) throw new JobCollectionError('BOSS_PAGINATION_STALLED', 'BOSS 滚动加载未返回新岗位，已停止采集；已入池岗位保留。');
       continue;
     }
     const snapshot = await Act('BrowserSnapshot') as { pageRevision: number; refs?: Record<string, { name?: string; role?: string; disabled?: boolean }> };
@@ -453,7 +461,7 @@ export async function CollectBossJobsToLibrary(browserPort: BrowserAutomationPor
       if (current.map((item) => SourceJobId(NormalizeUrl(item.url) ?? '')).join('\n') !== fingerprint) { changed = true; break; }
       await Delay(500, undefined, { signal: input.signal });
     }
-    if (!changed) throw new JobCollectionError('BOSS_PAGINATION_STALLED', 'BOSS 分页未更新，已停止采集；已入库岗位保留。');
+    if (!changed) throw new JobCollectionError('BOSS_PAGINATION_STALLED', 'BOSS 分页未更新，已停止采集；已入池岗位保留。');
   }
 }
 

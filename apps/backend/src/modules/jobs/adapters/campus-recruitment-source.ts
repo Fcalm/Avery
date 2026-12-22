@@ -7,31 +7,22 @@ import { CreateSource } from './ats/source-runner';
 import { AtsPublicTransport } from './ats/public-transport';
 import { AtsError, type PublicTransport } from './ats/types';
 import { CheckResponse } from './ats/adapters';
-import { JobCityMatches } from '../repositories/job-query';
-import { MatchesCollectionKeyword } from './job-collection-keyword';
+import { RecruitmentDeadline } from '../domain/job-validity';
+import { JobCityMatches } from '../domain/job-filter';
+import { CampusExpiredThroughYear, IsExpiredCampusRecruitment } from '../domain/campus-recruitment';
+import { MatchesCollectionKeyword } from '../domain/job-collection-keyword';
 
 export const CampusRecruitmentUrl = 'https://campus.sma-wiki.cn/campus/campus_recruit.html?channel=bz';
 const BaseUrl = new URL('.', CampusRecruitmentUrl);
 const CacheTtl = 15 * 60_000;
-// 首批清理范围由业务明确指定；不随公历换年自动扩大，后续再补充已确认失效的规则。
-export const CampusExpiredThroughYear = 2026;
 const ExpiredReason = `过期届别或批次（${CampusExpiredThroughYear}及以前）`;
-const RowSchema = z.object({ company: z.string().trim().min(1).max(500), batch: z.string().max(500).default(''), location: z.string().max(10000).default(''), positions: z.string().max(20000).default(''), appLink: z.string().max(5000).default('') });
+const RowSchema = z.object({
+  deadline: z.string().nullish(), fullDate: z.string().nullish(),
+  company: z.string().trim().min(1).max(500), batch: z.string().max(500).default(''), location: z.string().max(10000).default(''), positions: z.string().max(20000).default(''), appLink: z.string().max(5000).default('') });
 const ManifestSchema = z.object({ ver: z.union([z.string(), z.number()]).transform(String), files: z.array(z.string().regex(/^p\d+\.[\w-]+$/)).min(1).max(100), total: z.number().int().nonnegative().max(200000), comm: z.array(RowSchema).max(10000).default([]) });
 const FileSchema = z.object({ rows: z.array(RowSchema).max(10000), discardedRows: z.number().int().nonnegative().optional(), etag: z.string().max(500).optional(), lastModified: z.string().max(500).optional() });
-const CacheSchema = z.object({ schemaVersion: z.literal(1), checkedAt: z.number(), manifest: ManifestSchema, discardedCommRows: z.number().int().nonnegative().optional(), etag: z.string().max(500).optional(), lastModified: z.string().max(500).optional(), files: z.record(z.string(), FileSchema) });
+const CacheSchema = z.object({ schemaVersion: z.literal(1), datesRetained: z.boolean().optional(), checkedAt: z.number(), manifest: ManifestSchema, discardedCommRows: z.number().int().nonnegative().optional(), etag: z.string().max(500).optional(), lastModified: z.string().max(500).optional(), files: z.record(z.string(), FileSchema) });
 type Cache = z.infer<typeof CacheSchema>;
-
-/** 只根据明确届别或春招/补招批次清理；发布日期、未标届别、跨新旧届及开放范围均不能据此判旧。 */
-export function IsExpiredCampusRecruitment(value: string): boolean {
-  const text = value.normalize('NFKC');
-  if (/不限届别|不限毕业年份|届\s*(?:及|或)?\s*(?:以后|之后|以上)|届\s*起/.test(text)) return false;
-  const years: number[] = [];
-  for (const match of text.matchAll(/(?<!\d)((?:20)?\d{2}(?:\s*[/、,，&及和—–~～至到-]\s*(?:20)?\d{2})*)\s*(?:届|年?\s*(?:春招|提前批|补招|补录))/g)) {
-    for (const year of match[1].match(/(?:20)?\d{2}/g) ?? []) years.push(year.length === 2 ? 2000 + Number(year) : Number(year));
-  }
-  return years.length > 0 && years.every((year) => year <= CampusExpiredThroughYear);
-}
 
 /** 删除可再下载的公告缓存，保留计数和版本标记，304/重启后不会复活或重复累计。 */
 function PruneExpiredAnnouncements(cache: Cache): boolean {
@@ -76,6 +67,11 @@ export class CampusRecruitmentSource {
     let cache: Cache | undefined;
     try { cache = CacheSchema.parse(JSON.parse(await readFile(this.path, 'utf8'))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !request.refresh) throw new AtsError('STORAGE_ERROR', 'Campus cache is unreadable; refresh or repair the cache before collecting.'); }
+    // 旧缓存曾丢弃日期，不能用它的 ETag 延续无截止信息的分片。
+    if (cache && !cache.datesRetained) {
+      const missing = (row: z.infer<typeof RowSchema>) => !('deadline' in row) && !('fullDate' in row);
+      if (cache.manifest.comm.some(missing) || Object.values(cache.files).some(file => file.rows.some(missing))) cache = undefined;
+    }
     if (cache && PruneExpiredAnnouncements(cache)) { signal.throwIfAborted(); await this.Persist(cache); }
     const complete = cache && cache.manifest.files.every((name) => cache!.files[name]);
     const cacheHit = Boolean(complete && !request.refresh && Date.now() - cache!.checkedAt < CacheTtl);
@@ -84,7 +80,7 @@ export class CampusRecruitmentSource {
       if (response.status !== 304) {
         CheckResponse(response);
         const manifest = ParseCampusManifest(response.body);
-        cache = { schemaVersion: 1, checkedAt: 0, manifest, etag: response.etag, lastModified: response.lastModified,
+        cache = { schemaVersion: 1, datesRetained: true, checkedAt: 0, manifest, etag: response.etag, lastModified: response.lastModified,
           files: Object.fromEntries(manifest.files.filter((name) => cache?.files[name]).map((name) => [name, cache!.files[name]])) };
       } else if (!cache) throw new AtsError('SOURCE_SCHEMA_CHANGED', 'Campus source returned 304 without a local cache.');
       const current = cache!;
@@ -126,7 +122,12 @@ export class CampusRecruitmentSource {
     let skipped = discarded;
     if (discarded) reasons[ExpiredReason] = discarded;
     const Skip = (reason: string) => { skipped++; reasons[reason] = (reasons[reason] ?? 0) + 1; };
-    for (const row of matched) {
+    // 按公告逐条判断再合并入口。同一企业旧批次结束，不影响新批次或补录。
+    const now = Date.now();
+    const ranked = matched.map(row => ({ row, published: RecruitmentDeadline(row.fullDate), end: RecruitmentDeadline(row.deadline) }));
+    ranked.sort((a, b) => (b.published ?? 0) - (a.published ?? 0));
+    for (const { row, published, end } of ranked) {
+      if (end && end <= now && (!published || end >= published - 86_400_000)) { Skip('公告已截止'); continue; }
       let url: URL;
       try { url = new URL(row.appLink); } catch { Skip('入口缺失或无效'); continue; }
       const host = url.hostname.toLowerCase();

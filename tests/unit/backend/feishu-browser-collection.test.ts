@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobCollectionInputSchema, type RecruitmentSource } from '@avery/contracts';
-import { CreateFeishuPageReader, FeishuBrowserCollector, type FeishuBrowserPage } from '../../../apps/backend/src/electron/backend/feishu-browser-collection';
-import type { NormalizedJob, PublicTransport } from '../../../apps/backend/src/electron/backend/ats/types';
+import { CreateFeishuPageReader, FeishuBrowserCollector, type FeishuBrowserPage } from '../../../apps/backend/src/modules/jobs/adapters/feishu-browser-collection';
+import type { NormalizedJob, PublicTransport } from '../../../apps/backend/src/modules/jobs/adapters/ats/types';
 import type { BrowserAutomationPort } from '@avery/agent-sdk';
 
 const roots: string[] = []; afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await rm(root,{recursive:true,force:true}); });

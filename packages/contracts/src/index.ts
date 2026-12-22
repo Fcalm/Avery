@@ -15,8 +15,8 @@ export { CreateProfileContentJsonSchema, ProfileSupplementSection, ProfileTempla
 export type { ProfileTemplateField, ProfileTemplateSection } from './profile-content';
 export { JobQuerySchema, ParseJobQuery } from './job-query';
 export type { JobQueryInput, JobQuery, JobLibraryView, JobQueryResult } from './job-query';
-export { JobCollectionInputSchema, JobCollectionLimits } from './job-collection';
-export type { JobCollectionInput, JobCollectionRequest, JobCollectionTask, JobCollectionState, JobCollectionSourceResult, RecruitmentSource, CollectedJob, JobImportResult } from './job-collection';
+export { EvaluateJobsSchema, CandidateQuerySchema, CampusJobCollectionTimeoutMs, JobCollectionInputSchema, JobCollectionLimits } from './job-collection';
+export type { EvaluateJobsInput, EvaluateJobsResult, EvaluationProgress, CandidatePage, CandidateQuery, CandidateWriteResult, JobCandidate, JobCollectionInput, JobCollectionRequest, JobCollectionTask, JobCollectionState, JobCollectionSourceResult, RecruitmentSource, CollectedJob, JobImportResult } from './job-collection';
 export {
   ApplicationUpsertSchema, ChatMessageInputSchema, ChatMessageSkillSchema, ChatMessagesSchema, ConversationCreateSchema,
   JobUpsertSchema, ProfileItemSchema, ProfileItemsSchema, ResumeUpsertSchema, SettingsSubmitSchema,

@@ -4,6 +4,8 @@ import { JobQuerySchema } from './job-query';
 
 /** 采集数量不限制岗位库容量；UI 与后续 Agent 共用同一配置和校验。 */
 export const JobCollectionLimits = { defaultCount: 100, maxCount: 1000, batchSize: 25 } as const;
+/** 校招汇总需要串行核查多个企业，页面和 Agent 入口共用总时限。 */
+export const CampusJobCollectionTimeoutMs = 60 * 60_000;
 export const JobCollectionInputSchema = z.object({
   channel: z.enum(['boss_zhipin', 'company_website', 'campus_aggregator']),
   keyword: z.string().trim().max(500).default(''),
@@ -19,6 +21,8 @@ export const JobCollectionInputSchema = z.object({
   batch: z.string().trim().min(1).max(100).optional(),
   refresh: z.boolean().default(false),
   browserFallback: z.boolean().default(false),
+  /** 仅本次浏览器采集使用，缺省跟随工作区偏好，不写入用户设置。 */
+  engine: z.enum(['ego','edge','chrome']).optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.channel === 'boss_zhipin' && (!value.keyword || !value.city || value.sourceIds?.length)) {
     ctx.addIssue({ code: 'custom', message: 'BOSS 采集需要关键词和城市，不能指定企业来源。' });
@@ -70,6 +74,11 @@ export interface JobCollectionTask {
   updatedAt: number;
   finishedAt?: number;
   deadline: number;
+  /** 历史任务未标记时仍按旧入库口径展示。新任务的新增和已有均指候选池。 */
+  destination?: 'candidate_pool';
+  uncertain?: number;
+  skippedLibrary?: number;
+  filtered?: Record<string, number>;
   scanned: number;
   collected: number;
   inserted: number;
@@ -91,6 +100,53 @@ export interface CollectedJob {
   originalJobId: string;
   sourceUrl: string;
   collectedAt: string;
+  publishedAt?: string;
+  sourceStatus?: 'open' | 'unknown' | 'closed' | 'stale';
+  longTerm?: boolean;
+}
+/** 候选仅来自脚本采集。截止时间缺失不等于长期有效。 */
+export interface JobCandidate extends CollectedJob {
+  taskId?: string;
+  validity: 'verified_open' | 'uncertain';
+  reason: 'official_deadline' | 'official_long_term' | 'missing_deadline' | 'unknown_status' | 'ambiguous_date';
+}
+
+export const CandidateQuerySchema = z.strictObject({
+  taskId: z.string().regex(/^collection-[a-f0-9-]{36}$/).optional(),
+  jobId: JobQuerySchema.shape.jobId,
+  validity: z.enum(['verified_open', 'uncertain']).optional(),
+  page: JobQuerySchema.shape.page,
+  pageSize: z.int().min(1).max(100).default(10),
+});
+export type CandidateQuery = z.input<typeof CandidateQuerySchema>;
+/** 每次只提交判断与建议。来源字段、截止时间、收藏和投递状态均由后端持有。 */
+export const JobDecisionSchema = z.discriminatedUnion('valid', [
+  z.strictObject({ jobId: z.string().trim().min(1).max(200), valid: z.literal(true),
+    matchScore: z.int().min(0).max(100), recommendation: z.string().trim().min(20).max(500) }),
+  z.strictObject({ jobId: z.string().trim().min(1).max(200), valid: z.literal(false),
+    reason: z.enum(['closed', 'expired']), evidence: z.string().trim().min(4).max(500) }),
+]);
+export const EvaluateJobsSchema = z.strictObject({
+  taskId: CandidateQuerySchema.shape.taskId.unwrap(),
+  items: z.array(JobDecisionSchema).min(1).max(15),
+});
+export type EvaluateJobsInput = z.infer<typeof EvaluateJobsSchema>;
+export interface EvaluationProgress { saved: number; excluded: number }
+export interface EvaluateJobsResult extends EvaluationProgress {
+  remaining: number;
+  items: Array<{ jobId: string; status: 'saved' | 'excluded' | 'unchanged' | 'unavailable' }>;
+}
+export interface CandidatePage {
+  progress?: EvaluationProgress;
+  items: JobCandidate[];
+  total: number;
+  uncertain: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+}
+export interface CandidateWriteResult {
+  items: Array<{ identity: string; jobId: string; status: 'inserted' | 'existing' | 'library' | 'excluded' | 'expired' | 'deleted' | 'failed'; error?: string }>;
 }
 export interface JobImportResult {
   items: Array<{ identity: string; jobId: string; status: 'inserted' | 'existing' | 'deleted' | 'failed'; error?: string }>;

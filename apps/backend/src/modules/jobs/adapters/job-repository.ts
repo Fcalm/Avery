@@ -1,7 +1,15 @@
-import { GetNow, WriteAudit, AssertRevision } from './helpers';
-import { JobToStorage, JobToDisplay, ApplicationStatusDisplay } from './enum-map';
-import { ParseJobQuery, type CollectedJob, type JobImportResult, type JobQueryInput, type JobQueryResult } from '@avery/contracts';
-import { BuildJobQueryWhere, JobCityMatches, MonthlySalaryMinimum, NormalizeJobFilterValue } from './job-query';
+import { GetNow, WriteAudit, AssertRevision } from '../../../infra/sqlite/helpers';
+import { JobToStorage, JobToDisplay, ApplicationStatusDisplay } from '../../../infra/sqlite/enum-map';
+import { createHash } from 'node:crypto';
+import { CanExclude } from '../domain/job-decision';
+import { EvaluateJobsSchema, type EvaluateJobsInput, type EvaluateJobsResult, CandidateQuerySchema, JobCollectionLimits, type JobCandidate, type CandidatePage, type CandidateQuery, type CandidateWriteResult, ParseJobQuery, type CollectedJob, type JobImportResult, type JobQueryInput, type JobQueryResult } from '@avery/contracts';
+import { BuildJobQueryWhere } from './job-query';
+import { JobCityMatches, MonthlySalaryMinimum, NormalizeJobFilterValue } from '../domain/job-filter';
+
+/** 仅相同来源正文的排除结论可在补采时复用。 */
+function CandidateFingerprint({ job, sourceStatus, longTerm, publishedAt }: JobCandidate): string {
+  return createHash('sha256').update(JSON.stringify([job.title, job.jd, job.deadline, sourceStatus, longTerm, publishedAt])).digest('hex');
+}
 
 /** 岗位行 → 契约 Job ViewModel；枚举映射为稳定英文值，created_at / deadline 由投影列回填。 */
 function ToJobViewModel(row: any): any {
@@ -45,7 +53,10 @@ export class JobRepository {
     // 方向经共享枚举校验；不可解析月薪在两个方向都置后，同值以入库时间和 ID 保持分页稳定。
     const direction = query.sortDirection === 'asc' ? 'ASC' : 'DESC';
     const salary = "avery_job_monthly_salary(json_extract(j.payload_json, '$.salary'))";
-    const order = query.sort === 'salary'
+    const score = "json_extract(j.payload_json, '$.assessment.matchScore')";
+    const order = query.sort === 'matchScore'
+      ? `(${score} IS NULL) ASC, ${score} ${direction}, j.created_at DESC, j.id ASC`
+      : query.sort === 'salary'
       ? `(${salary} IS NULL) ASC, ${salary} ${direction}, j.created_at DESC, j.id ASC`
       : `j.created_at ${direction}, j.id ASC`;
     // 总数与页内容在同一读事务中产生，避免其他连接的写入使一次响应自相矛盾。
@@ -81,13 +92,132 @@ export class JobRepository {
     return row ? ToJobViewModel(row) : undefined;
   }
 
+  /** 仅 Worker 可以落盘。与正式库共享来源身份和删除保护，已入库/已跟踪项不占采集名额。 */
+  StageCandidates(batch: JobCandidate[], taskId: string): CandidateWriteResult {
+    if (!taskId || batch.length > JobCollectionLimits.batchSize) throw new Error('候选批次无效。');
+    return this.db.transaction(() => {
+      const now = GetNow();
+      this.db.prepare('DELETE FROM job_candidates WHERE deadline <= ?').run(now);
+      const library = this.db.prepare(`SELECT deleted_at FROM jobs WHERE id = ? OR json_extract(payload_json, '$.collectionIdentity') = ?
+        OR (channel = ? AND json_extract(payload_json, '$.url') = ?) ORDER BY deleted_at DESC LIMIT 1`);
+      // 补录了明确截止日期时，旧任务不能在新快照到期后重新显示无期限的同一岗位。
+      const constrain = this.db.prepare('UPDATE job_candidates SET deadline = ? WHERE identity = ? AND (deadline IS NULL OR deadline > ?)');
+      const existing = this.db.prepare('SELECT 1 FROM job_candidates WHERE identity = ? LIMIT 1');
+      const write = this.db.prepare(`INSERT INTO job_candidates(task_id, identity, job_id, channel, url, deadline, validity, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(task_id, identity) DO NOTHING`);
+      const items: CandidateWriteResult['items'] = [];
+      for (const candidate of batch) {
+        const { identity, job, validity } = candidate;
+        const key = { identity, jobId: job.id };
+        try {
+          if (!identity || !job.id || !job.title || !job.company || !job.url) throw new Error('候选岗位缺少来源或身份。');
+          if (job.deadline !== undefined && !Number.isSafeInteger(job.deadline)) throw new Error('候选截止时间无效。');
+          if (job.deadline !== undefined) constrain.run(job.deadline, identity, job.deadline);
+          if (candidate.sourceStatus === 'closed' || candidate.sourceStatus === 'stale' || (job.deadline !== undefined && job.deadline <= now)) {
+            items.push({ ...key, status: 'expired' }); continue;
+          }
+          const channel = JobToStorage(job).channel;
+          const saved = library.get(job.id, identity, channel, job.url);
+          if (saved) { items.push({ ...key, status: saved.deleted_at === null ? 'library' : 'deleted' }); continue; }
+          if (this.db.prepare('SELECT 1 FROM job_decisions WHERE identity = ? AND fingerprint = ? AND valid = 0').get(identity, CandidateFingerprint(candidate))) {
+            items.push({ ...key, status: 'excluded' }); continue;
+          }
+          const known = existing.get(identity);
+          write.run(taskId, identity, job.id, channel, job.url, job.deadline ?? null, validity, JSON.stringify(candidate));
+          items.push({ ...key, status: known ? 'existing' : 'inserted' });
+        } catch (error) {
+          items.push({ ...key, status: 'failed', error: error instanceof Error ? error.message.slice(0, 300) : '候选写入失败。' });
+        }
+      }
+      return { items };
+    })();
+  }
+
+  /** 收到明确关停证据后跨任务撤下。仅在任务淘汰时清理其快照。 */
+  WithdrawCandidates(identities: string[], expiredTask?: string): void {
+    this.db.transaction(() => {
+      if (expiredTask) {
+        this.db.prepare('DELETE FROM job_candidates WHERE task_id = ?').run(expiredTask);
+        this.db.prepare('DELETE FROM job_decisions WHERE task_id = ?').run(expiredTask);
+      }
+      const remove = this.db.prepare('DELETE FROM job_candidates WHERE identity = ?');
+      for (const identity of identities) remove.run(identity);
+    })();
+  }
+
+  /** 按任务回读快照，未传任务时每个身份只展示最近一条。翻页也要重新判断到期与已入库。 */
+  QueryCandidates(input: CandidateQuery): CandidatePage {
+    const { taskId, validity, jobId, page, pageSize } = CandidateQuerySchema.parse(input);
+    const where = [taskId ? 'task_id = ?' : 'c.rowid IN (SELECT MAX(rowid) FROM job_candidates GROUP BY identity)',
+      '(c.deadline IS NULL OR c.deadline > ?)',
+      `NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = c.job_id OR json_extract(j.payload_json, '$.collectionIdentity') = c.identity
+        OR (j.channel = c.channel AND json_extract(j.payload_json, '$.url') = c.url))`];
+    const args: (string | number)[] = [...(taskId ? [taskId] : []), GetNow()];
+    if (jobId) { where.push('job_id = ?'); args.push(jobId); }
+    if (validity) { where.push('validity = ?'); args.push(validity); }
+    const from = 'FROM job_candidates c WHERE ' + where.join(' AND ');
+    return this.db.transaction(() => {
+      const { total, uncertain } = this.db.prepare(`SELECT COUNT(*) total, COUNT(*) FILTER (WHERE validity = 'uncertain') uncertain ${from}`).get(...args);
+      const rows = this.db.prepare(`SELECT payload_json, deadline, task_id ${from} ORDER BY c.rowid ${taskId ? 'ASC' : 'DESC'} LIMIT ? OFFSET ?`).all(...args, pageSize, (page - 1) * pageSize);
+      const progress = taskId ? this.db.prepare('SELECT COUNT(*) FILTER (WHERE valid=1) saved, COUNT(*) FILTER (WHERE valid=0) excluded FROM job_decisions WHERE task_id=?').get(taskId) : undefined;
+      return { progress, items: rows.map((row: { payload_json: string; deadline: number | null; task_id: string }) => {
+        const item: JobCandidate = JSON.parse(row.payload_json);
+        if (row.deadline !== null) item.job.deadline = row.deadline;
+        return { ...item, taskId: row.task_id };
+      }), total, uncertain, page, pageSize, pageCount: Math.ceil(total / pageSize) };
+    })();
+  }
+
+  /** 校验整个批次后原子提交。候选原文是唯一事实源，失效、已入库或墓碑记录均不覆盖。 */
+  EvaluateJobs(input: EvaluateJobsInput): EvaluateJobsResult {
+    const { taskId, items } = EvaluateJobsSchema.parse(input);
+    if (new Set(items.map(item => item.jobId)).size !== items.length) throw new Error('同一批次中岗位 ID 重复。');
+    return this.db.transaction(() => {
+      const now = GetNow();
+      const results: EvaluateJobsResult['items'] = [];
+      for (const decision of items) {
+        const { jobId } = decision;
+        const previous = this.db.prepare('SELECT decision_json FROM job_decisions WHERE task_id=? AND job_id=?').get(taskId, jobId);
+        if (previous) {
+          if (previous.decision_json !== JSON.stringify(decision)) throw new Error('该候选已处理，请重新读取剩余候选。');
+          results.push({ jobId, status: 'unchanged' }); continue;
+        }
+        const candidate = this.QueryCandidates({ taskId, jobId }).items[0];
+        if (!candidate) { results.push({ jobId, status: 'unavailable' }); continue; }
+        const { identity, job } = candidate;
+        if (job.id !== jobId || !job.url || !identity || candidate.sourceStatus === 'closed' || candidate.sourceStatus === 'stale') throw new Error('岗位来源无效。');
+        const fingerprint = CandidateFingerprint(candidate);
+        const latest = this.db.prepare('SELECT payload_json FROM job_candidates WHERE identity=? ORDER BY rowid DESC LIMIT 1').get(identity);
+        const snapshot: JobCandidate = JSON.parse(latest.payload_json);
+        if (snapshot.job.title !== job.title || snapshot.job.jd !== job.jd || snapshot.job.url !== job.url) {
+          results.push({ jobId, status: 'unavailable' });
+          this.db.prepare('DELETE FROM job_candidates WHERE task_id=? AND job_id=?').run(taskId, jobId);
+          continue;
+        }
+        if (decision.valid) {
+          const result = this.ImportCollectedJobs([candidate]).items[0];
+          if (result.status !== 'inserted') throw new Error(result.error || '来源岗位已变化。');
+          const assessment = { matchScore: decision.matchScore, recommendation: decision.recommendation, evaluatedAt: now };
+          this.db.prepare("UPDATE jobs SET payload_json = json_set(payload_json, '$.assessment', json(?)) WHERE id = ?").run(JSON.stringify(assessment), jobId);
+        } else if (!CanExclude(candidate, decision.reason, decision.evidence, now)) {
+          throw new Error('无效依据不足，请引用原文中的明确停招或已过期日期。专业和届别差异仅影响匹配度。');
+        }
+        this.db.prepare('INSERT INTO job_decisions VALUES (?, ?, ?, ?, ?, ?, ?)').run(taskId, jobId, identity, fingerprint, JSON.stringify(decision), Number(decision.valid), now);
+        this.db.prepare('DELETE FROM job_candidates WHERE identity=?').run(identity);
+        results.push({ jobId, status: decision.valid ? 'saved' : 'excluded' });
+      }
+      const page = this.QueryCandidates({ taskId, pageSize: 1 });
+      return { items: results, ...page.progress!, remaining: page.total };
+    })();
+  }
+
   /**
    * 批量采集走独立写入口：墓碑不复活，事实更新不覆盖用户编辑或投递状态。
    * 每条使用嵌套事务隔离坏记录；整个批次由 Worker 串行提交后才报告数量。
    */
   ImportCollectedJobs(batch: CollectedJob[]): JobImportResult {
     if (!Array.isArray(batch) || batch.length > 25) throw new Error('采集写入批次无效。');
-    const factKeys = ['company', 'title', 'city', 'salary', 'experience', 'education', 'companySize', 'jobSeekingType', 'channel', 'url', 'jd'] as const;
+    const factKeys = ['company', 'title', 'city', 'salary', 'experience', 'education', 'companySize', 'jobSeekingType', 'channel', 'url', 'jd', 'deadline'] as const;
     return this.db.transaction(() => {
       this.DeleteExpired();
       const items: JobImportResult['items'] = [];
@@ -156,7 +286,13 @@ export class JobRepository {
     }
     const storageJob = JobToStorage(job);
     const now = GetNow();
-    const existing = this.db.prepare('SELECT revision FROM jobs WHERE id = ?').get(job.id);
+    const existing = this.db.prepare('SELECT revision, payload_json FROM jobs WHERE id = ?').get(job.id);
+    // 普通编辑不能注入评分。岗位正文变化后移除已经失去依据的建议。
+    const original = existing && JSON.parse(existing.payload_json);
+    delete storageJob.assessment;
+    if (original?.assessment && ['company', 'title', 'jd', 'city', 'education', 'experience', 'jobSeekingType', 'salary'].every(key => original[key] === storageJob[key])) {
+      storageJob.assessment = original.assessment;
+    }
     if (existing) AssertRevision(existing, expectedRevision, 'job', job.id);
     const nextRevision = existing ? existing.revision + 1 : 1;
     this.db.prepare('INSERT INTO jobs(id, payload_json, is_favorite, channel, deadline, revision, created_at, updated_at, deleted_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, is_favorite = excluded.is_favorite, channel = excluded.channel, deadline = excluded.deadline, revision = excluded.revision, updated_at = excluded.updated_at, deleted_at = NULL')
