@@ -89,7 +89,8 @@ export function RegisterGateway({ backendHost, webContentsGetter, onTaskNotice, 
     void notifyCompleted(event);
     const window = webContentsGetter();
     if (!window || window.isDestroyed()) return;
-    if (event && typeof event === 'object' && (event as { type?: unknown }).type === 'conversations_changed') {
+    // 既有订阅按 workspace 前缀刷新聚合视图和分页岗位列表。
+    if (event && typeof event === 'object' && ['conversations_changed','external_workspace_changed'].includes(String((event as { type?: unknown }).type))) {
       window.webContents.send('workspace:conversations-changed');
       return;
     }

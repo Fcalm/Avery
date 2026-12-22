@@ -1,0 +1,4 @@
+interface:
+  display_name: "Avery 求职助手"
+  short_description: "管理求职档案，采集岗位，更新投递进度，并按授权资料填写和复核网申"
+  default_prompt: "请用 $avery 检查岗位来源、现有档案和投递进度。"

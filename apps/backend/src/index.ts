@@ -248,6 +248,29 @@ async function Bootstrap(): Promise<void> {
   });
 
   PostMessage({ kind: 'ready', pid: process.pid });
+  // 外部客户端复用同一 Router、工作空间和幂等存储，不向渲染进程增加通用调用通道。
+  const external = smoke ? undefined : (require('./modules/external/pipe') as typeof import('./modules/external/pipe')).StartExternalAccess(userDataPath,{
+    workspace:()=>currentWorkspacePath,
+    checkAvailable:async()=>{
+      if (migrating || (await host.business.GetWorkspaceRecoveryStatus()).blocked) throw new Error('工作空间正在维护。');
+    },
+    command:async(channel,key,...args)=>{
+      if (migrating || (key && (await host.business.GetWorkspaceRecoveryStatus()).blocked)) throw new Error('工作空间正在维护。');
+      return backend.HandleCommand(channel,randomUUID(),key,...args);
+    },
+    changed:notifyWorkspaceChanged,
+    createBrowser:async(engine,keepPage=true)=>{
+      AssertCollectionBrowserAvailable();
+      if (agent.IsBusy() || jobCollection.HasActiveBrowserTask()) throw new Error('浏览器正在使用中。');
+      const { AgentBrowserRuntime }=require('./modules/browser/adapters/agent-browser-runtime') as typeof import('./modules/browser/adapters/agent-browser-runtime');
+      const browser=new AgentBrowserRuntime({runtimeRoot:join(userDataPath,'agent-browser'),browserExtensionBridge,
+        closeBridgeOnClose:false,externalBrowserPaths,resolveUploadFile:async()=>null});
+      const settings=await host.business.GetStoredSettings();
+      await browser.SetEngine(engine ?? settings?.browserEngine ?? 'edge');
+      browser.SetCloseTaskTabs(!keepPage);
+      return browser;
+    },
+  }).catch(()=>{ console.error('Avery 外部接口启动失败。'); return undefined; });
   conversationRetention.Start();
   setTimeout(() => { void guardedBusiness.CleanupAttachments().catch(() => undefined); }, 5000);
 
@@ -286,6 +309,7 @@ async function Bootstrap(): Promise<void> {
       return;
     }
     if (typed.kind === 'shutdown') {
+      await (await external)?.().catch(()=>undefined);
       await conversationRetention.Close();
       desktop.Close();
       cronRunner.Close();

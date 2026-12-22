@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { ProfileChange } from './modules/profiles/application/profile-change';
+import { ApplicationChange } from './modules/applications/application/application-change';
 import {
   AgentGoalChangeSchema,
   AgentInteractionResponseSchema,
@@ -232,7 +234,10 @@ const WriteArgsSchemas: Record<string, z.ZodTuple> = {
   'workspace:job-collection-start': z.tuple([JobCollectionInputSchema]),
   'workspace:job-collection-source-enabled': z.tuple([EntityId, z.boolean()]),
   'workspace:job-collection-cancel': z.tuple([EntityId]),
-  'workspace:applications-upsert': z.tuple([ApplicationUpsertSchema, Revision]),
+  // 外部工作流可只跟踪进度。未关联时保留空字符串，不捏造简历 ID，也不影响原有表单的校验。
+  'workspace:applications-upsert': z.tuple([z.union([ApplicationChange, ApplicationUpsertSchema, ApplicationUpsertSchema.extend({
+    id:z.string().regex(/^app-external-[a-f0-9]{64}$/),resumeId:z.literal(''),
+  })]), Revision]),
   'workspace:applications-move-status': z.tuple([EntityId, z.string().min(1).max(50), Revision]),
   'workspace:applications-delete': z.tuple([EntityId]),
   'workspace:profiles-save': z.tuple([z.union([ProfileItemsSchema, ProfileChange]), z.boolean().optional()]),
