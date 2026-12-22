@@ -1,6 +1,7 @@
 import { utilityProcess } from 'electron';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { ErrorCode } from '@avery/contracts';
 import { MethodRoutes, FunctionRouteChannels } from './router';
 
 /** 返回崩溃退避重启延迟：1s/2s/4s/…/30s 封顶，attempt 从 0 开始累计。 */
@@ -12,6 +13,7 @@ export interface BackendHostOptions {
   appContext: any;
   desktopCapabilities?: Record<string, (...args: any[]) => any>;
   onEvent?: (payload: unknown) => void;
+  onWorkspaceVersionUnsupported?: () => void;
 }
 
 interface PendingCommand {
@@ -28,10 +30,10 @@ const LongRunningAgentChannels = new Set(['agent:send', 'agent:respond-interacti
 const SettlingConversationChannels = new Set(['workspace:conversations-delete', 'workspace:conversations-delete-archived']);
 
 /** 管理 Backend Utility Process 生命周期：fork、握手、健康检查、请求超时、取消、崩溃退避重启与在途拒绝。 */
-export function CreateBackendHost({ appContext, desktopCapabilities = {}, onEvent }: BackendHostOptions) {
+export function CreateBackendHost({ appContext, desktopCapabilities = {}, onEvent, onWorkspaceVersionUnsupported }: BackendHostOptions) {
   const channels = [...Object.keys(MethodRoutes), ...FunctionRouteChannels];
   let child: Electron.UtilityProcess | null = null;
-  let state: 'starting' | 'ready' | 'restarting' | 'stopped' = 'starting';
+  let state: 'starting' | 'ready' | 'restarting' | 'stopped' | 'workspace-incompatible' = 'starting';
   let stopped = false;
   let restartAttempt = 0;
   let restartTimer: NodeJS.Timeout | null = null;
@@ -98,6 +100,12 @@ export function CreateBackendHost({ appContext, desktopCapabilities = {}, onEven
       if (child !== spawned || stopped || failed) return;
       const typed = message;
       if (!typed || typeof typed.kind !== 'string') return;
+      if (typed.kind === 'workspace-version-unsupported' && state === 'starting') {
+        failed = true;
+        state = 'workspace-incompatible';
+        onWorkspaceVersionUnsupported?.();
+        return;
+      }
       if (typed.kind === 'backend-fatal') {
         failed = true;
         state = 'restarting'; StopPing();
@@ -168,6 +176,8 @@ export function CreateBackendHost({ appContext, desktopCapabilities = {}, onEven
     spawned.on('exit', (code: number) => {
       if (child !== spawned) return;
       child = null;
+      // 版本不兼容是确定的启动结果，重启相同程序无法读取该工作区。
+      if (state === 'workspace-incompatible') return;
       FailAll('INTERNAL_ERROR', `Backend exited with code ${code}.`);
       StopPing();
       state = 'restarting';
@@ -187,6 +197,9 @@ export function CreateBackendHost({ appContext, desktopCapabilities = {}, onEven
     HandleChannels(): string[] { return [...channels]; },
     OnEvent(listener: (payload: unknown) => void): void { eventListener = listener; },
     async Command(channel: string, idempotencyKey: string | undefined, ...args: unknown[]): Promise<unknown> {
+      if (state === 'workspace-incompatible') {
+        throw Object.assign(new Error('此工作区需要更高版本的 Avery。'), { code: ErrorCode.WORKSPACE_VERSION_UNSUPPORTED, retryable: false });
+      }
       if (state !== 'ready') throw Object.assign(new Error(`Backend is ${state}.`), { code: 'INTERNAL_ERROR', retryable: true, details: { backendState: state } });
       if (!channels.includes(channel)) throw Object.assign(new Error(`Unknown IPC channel: ${channel}.`), { code: 'INTERNAL_ERROR' });
       const requestId = `req-${commandSessionId}-${nextRequestId++}`;

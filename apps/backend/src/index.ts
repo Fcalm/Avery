@@ -7,6 +7,7 @@ const PostMessage = (message: unknown): void => parentPort?.postMessage(message)
 // 必须早于领域加载注册，故障进程不能仅记录错误后继续接受新的对话。
 const { InstallBackendFatalHandlers } = require('./infra/backend-fatal.js') as typeof import('./infra/backend-fatal');
 InstallBackendFatalHandlers(PostMessage);
+const { ErrorCode } = require('@avery/contracts') as typeof import('@avery/contracts');
 
 // 必须在依赖 pdf-parse 的模块 require 之前注入，否则其 bundle 顶层引用 DOMMatrix 会抛 ReferenceError。
 const { InstallBrowserPolyfills } = require('./modules/files/adapters/pdf-polyfills.js') as { InstallBrowserPolyfills(): void };
@@ -59,7 +60,15 @@ async function Bootstrap(): Promise<void> {
     browserPaths: externalBrowserPaths,
     recordLog: (level, event, detail) => host.observability.RecordLog(level, event, detail),
   });
-  await host.Ready();
+  try { await host.Ready(); }
+  catch (error) {
+    if ((error as { code?: string })?.code !== ErrorCode.WORKSPACE_VERSION_UNSUPPORTED) throw error;
+    // 先于会话恢复、Cron 和维护任务退出，将启动提示交给 Main。
+    host.Close();
+    PostMessage({ kind: 'workspace-version-unsupported' });
+    setTimeout(() => process.exit(0), 100);
+    return;
+  }
   await host.observability.RecoverInterruptedTraces();
   await host.business.RecoverInterruptedConversations();
 

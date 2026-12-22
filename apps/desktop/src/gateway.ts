@@ -2,7 +2,7 @@ import { app, clipboard, ipcMain, shell } from 'electron';
 import { release } from 'node:os';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import { FunctionRouteChannels, MethodRoutes, WriteCommandChannels } from '@avery/backend/dist/router';
-import { WriteCommandEnvelopeSchema } from '@avery/contracts';
+import { ErrorCode, WriteCommandEnvelopeSchema } from '@avery/contracts';
 import type { MimoAccountService } from './mimo-account';
 import { CreateTaskCompletionHandler, type TaskCompletionNotice, type NoticeIdentity } from './task-completion';
 
@@ -78,6 +78,9 @@ export function RegisterGateway({ backendHost, webContentsGetter, onTaskNotice, 
         }
         return { ok: false, error: { code: 'INTERNAL_ERROR', message: 'Backend returned an invalid result.', retryable: true } };
       } catch (error) {
+        if ((error as { code?: string })?.code === ErrorCode.WORKSPACE_VERSION_UNSUPPORTED) {
+          return { ok: false, error: { code: ErrorCode.WORKSPACE_VERSION_UNSUPPORTED, message: '此工作区需要更高版本的 Avery。', retryable: false } };
+        }
         return { ok: false, error: { code: 'INTERNAL_ERROR', message: error instanceof Error ? error.message : 'Backend is unavailable.', retryable: true, details: { backendState: backendHost.state() } } };
       }
     });

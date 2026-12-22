@@ -1,9 +1,38 @@
-import { dialog, ipcMain, type BrowserWindow, type IpcMain } from 'electron';
+import { dialog, ipcMain, shell, type BrowserWindow, type IpcMain } from 'electron';
 import { AppUpdateStateSchema, type ResultEnvelope, type AppUpdateState } from '@avery/contracts';
 import { CreateGatewayLimiter, ValidateSender } from './gateway';
 import type { AppUpdateService } from './app-updates';
 
 export const AppUpdateChannels = ['app-update:read', 'app-update:check', 'app-update:download', 'app-update:install'] as const;
+
+const AveryReleasePage = 'https://github.com/Fcalm/Avery/releases';
+
+/** 启动受阻时由 Main 提供手动更新入口，地址固定，读取不到工作区设置也能打开。 */
+export async function ShowWorkspaceUpgradePrompt(window: BrowserWindow, currentVersion: string, {
+  show = (parent, options) => dialog.showMessageBox(parent, options),
+  open = (url) => shell.openExternal(url),
+}: {
+  show?: (parent: BrowserWindow, options: Electron.MessageBoxOptions) => Promise<{ response: number }>;
+  open?: (url: string) => Promise<void>;
+} = {}): Promise<void> {
+  let launchFailed = false;
+  while (!window.isDestroyed()) {
+    const { response } = await show(window, {
+      type: launchFailed ? 'error' : 'warning',
+      title: '需要更新 Avery',
+      message: launchFailed ? '无法打开下载页面' : '此工作区需要更高版本的 Avery',
+      detail: launchFailed
+        ? `请重试或在浏览器中访问 ${AveryReleasePage}。`
+        : `当前版本 v${currentVersion}。请下载新版 Avery 后重新打开此工作区。`,
+      buttons: [launchFailed ? '重试打开' : '下载更新', '退出 Avery'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response !== 0 || window.isDestroyed()) return;
+    try { await open(AveryReleasePage); return; }
+    catch { launchFailed = true; }
+  }
+}
 
 /** 仅主窗口主 frame 可更新；无参数协议不允许网页指定下载地址或安装文件。 */
 export function RegisterAppUpdateControls({ service, webContentsGetter, ipcMainApi = ipcMain, confirmInstall = async (window) => {

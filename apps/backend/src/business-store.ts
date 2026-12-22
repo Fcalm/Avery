@@ -73,10 +73,10 @@ export class BusinessStore {
     this.profilePath = join(workspacePath, 'profile.json');
     if (existsSync(this.databasePath) && statSync(this.databasePath).size === 0) throw new Error('Existing business database is empty or truncated.');
     this.db = new Database(this.databasePath);
-    this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
     try {
       this.PreflightDatabase();
+      this.db.pragma('journal_mode = WAL');
       this.CreatePreUpgradeBackupIfNeeded();
       if (options.upgradeFailure === 'disk_full') {
         throw Object.assign(new Error('Insufficient disk space before workspace migration.'), { code: 'ENOSPC' });
@@ -130,19 +130,22 @@ export class BusinessStore {
     if (!hasMigrations) return;
     const manifest = this.ReadManifest();
     const expected = new Map(manifest.migrations.map((entry) => [entry.version, createHash('sha256').update(entry.checksumSeed).digest('hex')]));
-    const appliedRows = this.db.prepare('SELECT version, checksum FROM schema_migrations ORDER BY version').all();
-    for (const row of appliedRows) {
-      if (!expected.has(row.version) || expected.get(row.version) !== row.checksum) throw new Error('Business database migration checksum mismatch.');
-    }
+    const appliedRows = this.db.prepare('SELECT version, checksum FROM schema_migrations ORDER BY version').all() as Array<{ version: number; checksum: string }>;
     const expectedVersions = [...expected.keys()].sort((left, right) => left - right);
-    const appliedVersions = appliedRows.map((row: any) => row.version);
-    if (appliedVersions.some((version: number, index: number) => version !== expectedVersions[index])) {
+    const maximum = expectedVersions[expectedVersions.length - 1];
+    const recognizedRows = appliedRows.filter((row) => row.version <= maximum);
+    for (const row of recognizedRows) {
+      if (expected.get(row.version) !== row.checksum) throw new Error('Business database migration checksum mismatch.');
+    }
+    if (recognizedRows.some((row, index) => row.version !== expectedVersions[index])) {
       throw new Error('Business database migration history is not a contiguous manifest prefix.');
     }
     const hasMetadata = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workspace_meta'").get();
     const metadata = hasMetadata ? this.db.prepare("SELECT schema_version FROM workspace_meta WHERE id = 'workspace'").get() : null;
-    const maximum = Math.max(...expected.keys());
-    if (metadata?.schema_version > maximum) throw new Error('Business database schema version is newer than this application.');
+    // 新版可能在落盘 schema_version 前完成了一部分迁移，两个版本来源都要检查。
+    if (appliedRows.some((row) => row.version > maximum) || metadata?.schema_version > maximum) {
+      throw Object.assign(new Error('此工作区需要更高版本的 Avery。'), { code: ErrorCode.WORKSPACE_VERSION_UNSUPPORTED });
+    }
   }
 
   private ReadManifest(): { migrations: MigrationManifestEntry[] } {

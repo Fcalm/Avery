@@ -12,7 +12,7 @@ import { CreateMimoSessionStore } from './mimo-session-store';
 import { RegisterBrowserExtensionSetup } from './browser-extension-setup';
 import { RegisterEgoBrowserSetup, ResolveEgoExtensionExecutable } from './ego-browser-setup';
 import { AppUpdateService } from './app-updates';
-import { RegisterAppUpdateControls } from './app-update-ipc';
+import { RegisterAppUpdateControls, ShowWorkspaceUpgradePrompt } from './app-update-ipc';
 import { TaskNotificationWindows } from './task-notifications';
 import { SubmitNoticeInteraction } from './task-notification-interaction';
 
@@ -24,6 +24,7 @@ let mainWindow: BrowserWindow | undefined;
 let nativeClientSize: { width: number; height: number; unit: 'physical' } | undefined;
 let backendHost: ReturnType<typeof CreateBackendHost> | undefined;
 let rendererLoaded = false;
+let workspaceUpgradePrompted = false;
 let lifecycleRunning = false;
 let lifecycleStep: string | null = null;
 const consoleErrors: string[] = [];
@@ -81,6 +82,22 @@ function writeSmokeStage(stage: string, extra: Record<string, unknown> = {}): vo
   const output = process.env.AVERY_SMOKE_RESULT_PATH;
   if (process.env.AVERY_DESKTOP_SMOKE === '1' && output) writeFileSync(output, JSON.stringify({ stage, electron: process.versions.electron, ...extra }), 'utf8');
 }
+/** 窗口加载与后端检查并行，两者就绪后仅弹一次升级提示。 */
+function MaybeShowWorkspaceUpgradePrompt(): void {
+  const window = mainWindow;
+  if (quitting || workspaceUpgradePrompted || backendHost?.state() !== 'workspace-incompatible' || !rendererLoaded || !window || window.isDestroyed()) return;
+  workspaceUpgradePrompted = true;
+  appUpdates?.Stop();
+  if (process.env.AVERY_DESKTOP_SMOKE === '1') {
+    writeSmokeStage('failed', { rendererLoaded, backendState: backendHost.state(), lifecycleError: 'WORKSPACE_VERSION_UNSUPPORTED' });
+    app.exit(1);
+    return;
+  }
+  void ShowWorkspaceUpgradePrompt(window, app.getVersion())
+    .catch(error => console.error('[workspace-upgrade] prompt failed', error))
+    .finally(() => app.quit());
+}
+
 /** 默认拒绝权限、弹窗和导航；桌面能力只能经 preload/Gateway 调用。 */
 function configureSecurityPolicies(): void {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -200,6 +217,7 @@ function createWindow(): BrowserWindow {
     });
   }
   mainWindow = window;
+  rendererLoaded = false;
   nativeClientSize = undefined;
   if (process.platform === 'win32') {
     const WmSize = 0x0005;
@@ -225,7 +243,10 @@ function createWindow(): BrowserWindow {
   if (process.env.AVERY_DESKTOP_SMOKE !== '1') window.maximize();
   if (app.isPackaged || process.env.AVERY_DESKTOP_SMOKE === '1') void window.loadFile(join(__dirname, '..', '..', '..', 'dist', 'index.html'));
   else void window.loadURL(process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173');
-  window.webContents.once('did-finish-load', () => { rendererLoaded = true; });
+  window.webContents.once('did-finish-load', () => {
+    rendererLoaded = true;
+    MaybeShowWorkspaceUpgradePrompt();
+  });
   window.webContents.on('console-message', (_event, level, message) => { if (level >= 3) consoleErrors.push(String(message).slice(0, 300)); });
   // 托盘驻留是常规设置的默认行为：关闭窗口先读设置决定隐藏还是退出；冒烟与已决定退出的场景直接放行。
   window.on('close', (event) => {
@@ -260,6 +281,7 @@ async function callBackend(channel: string, ...args: unknown[]): Promise<unknown
 async function runDueCronTasksWhenReady(quitAfter: boolean): Promise<void> {
   const deadline = Date.now() + 30_000;
   while (backendHost?.state() !== 'ready') {
+    if (backendHost?.state() === 'workspace-incompatible') throw new Error('此工作区需要更高版本的 Avery。');
     if (Date.now() >= deadline) throw new Error('Backend was not ready for CronTask execution.');
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
   }
@@ -469,6 +491,7 @@ async function runInstalledVisualScenario(outputDirectory: string): Promise<Reco
         externalBrowserPaths,
       },
       desktopCapabilities: adapters,
+      onWorkspaceVersionUnsupported: MaybeShowWorkspaceUpgradePrompt,
     });
     appUpdates = new AppUpdateService({
       supported: app.isPackaged && process.platform === 'win32' && !cronRunnerLaunch && process.env.AVERY_DESKTOP_SMOKE !== '1',

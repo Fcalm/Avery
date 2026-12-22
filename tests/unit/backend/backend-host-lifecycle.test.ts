@@ -16,6 +16,27 @@ function Fixture() {
   return { host, child };
 }
 describe('对话 IPC 生命周期', () => {
+  it('工作区版本不兼容只通知一次，忽略迟到的 Ready 且退出后不重启', async () => {
+    vi.useFakeTimers();
+    const child = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() });
+    electron.fork.mockClear().mockReturnValueOnce(child);
+    const onWorkspaceVersionUnsupported = vi.fn();
+    const host = CreateBackendHost({ appContext: {}, onWorkspaceVersionUnsupported });
+    try {
+      child.emit('message', { kind: 'workspace-version-unsupported' });
+      child.emit('message', { kind: 'workspace-version-unsupported' });
+      child.emit('message', { kind: 'ready' });
+      child.emit('exit', 0);
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(host.state()).toBe('workspace-incompatible');
+      expect(host.GetChild()).toBeNull();
+      expect(onWorkspaceVersionUnsupported).toHaveBeenCalledOnce();
+      expect(electron.fork).toHaveBeenCalledOnce();
+      await expect(host.Command('workspace:get-view-model', undefined)).rejects.toMatchObject({
+        code: 'WORKSPACE_VERSION_UNSUPPORTED', retryable: false,
+      });
+    } finally { host.Shutdown(); await vi.runOnlyPendingTimersAsync(); }
+  });
   it('致命异常结算在途对话，丢弃迟到事件并退避重启，不重发原请求', async () => {
     vi.useFakeTimers(); const { host, child } = Fixture(); const events: unknown[] = [];
     host.OnEvent(event => events.push(event));

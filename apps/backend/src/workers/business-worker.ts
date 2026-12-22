@@ -1,7 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { BusinessStore } from '../business-store';
-import { NormalizeError } from '@avery/contracts';
-import { DatabaseRecoveryStore } from '../electron/backend/services/database-recovery-service';
+import { ErrorCode, NormalizeError } from '@avery/contracts';
+import { DatabaseRecoveryStore } from '../modules/workspace/adapters/database-recovery-service';
 
 if (!parentPort) throw new Error('parentPort is unavailable in this worker.');
 const port = parentPort;
@@ -38,7 +38,11 @@ let store: BusinessStore | DatabaseRecoveryStore | null = null;
 try {
   store = new BusinessStore((workerData as any).workspacePath, { upgradeFailure: UpgradeFailure });
 } catch (error) {
-  store = new DatabaseRecoveryStore({ workspacePath: (workerData as any).workspacePath, cause: error as Error });
+  const normalized = NormalizeError(error);
+  if (normalized.code === ErrorCode.WORKSPACE_VERSION_UNSUPPORTED) {
+    // 新版工作区不能进入面向损坏库的还原流程，直接报告需要更新。
+    port.postMessage({ type: 'error', ...normalized });
+  } else store = new DatabaseRecoveryStore({ workspacePath: (workerData as any).workspacePath, cause: error as Error });
 }
 
 /** 按方法名派发到生命周期逻辑或 Store 实例方法；未知方法以 INTERNAL_ERROR 拒绝。仅构造成功后注册监听器，因此 store 恒非空。 */

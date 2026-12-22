@@ -1,18 +1,45 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ValidateRecoverySet } from '../../../apps/backend/src/electron/backend/services/database-recovery-service';
+import { ValidateRecoverySet } from '../../../apps/backend/src/modules/workspace/adapters/database-recovery-service';
 import migrationManifest from '../../../migrations/business/manifest.json';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
+const { CreateBusinessStoreClient } = require(resolve('apps/backend/dist/infra/business-store-client.js')) as typeof import('../../../apps/backend/src/infra/business-store-client');
 const directories: string[] = [];
 
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+describe('工作区启动版本检查', () => {
+  it.each(['metadata', 'migration'])('通过 %s 识别新版工作区，拒绝启动且保留原库', async (source) => {
+    const workspacePath = mkdtempSync(join(tmpdir(), 'avery-workspace-version-'));
+    directories.push(workspacePath);
+    const seeded = CreateBusinessStoreClient({ workspacePath });
+    try { await seeded.ready; }
+    finally { try { await seeded.Close(); } finally { seeded.close(); } }
+
+    const databasePath = join(workspacePath, 'avery.db');
+    const db = new Database(databasePath, { fileMustExist: true });
+    try {
+      const current = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get().version;
+      if (source === 'metadata') db.prepare("UPDATE workspace_meta SET schema_version = ? WHERE id = 'workspace'").run(current + 1);
+      else db.prepare('INSERT INTO schema_migrations(version, checksum, applied_at) VALUES (?, ?, ?)').run(current + 1, 'future-release-fixture', 1);
+      db.pragma('journal_mode = DELETE');
+    } finally { db.close(); }
+    const before = createHash('sha256').update(readFileSync(databasePath)).digest('hex');
+
+    const blocked = CreateBusinessStoreClient({ workspacePath });
+    try {
+      await expect(blocked.ready).rejects.toMatchObject({ code: 'WORKSPACE_VERSION_UNSUPPORTED' });
+      expect(createHash('sha256').update(readFileSync(databasePath)).digest('hex')).toEqual(before);
+    } finally { blocked.close(); }
+  });
 });
 
 describe('ValidateRecoverySet', () => {
