@@ -1,5 +1,6 @@
 # Browser Tools：个人浏览器迁移规划
 
+本文保留个人浏览器迁移阶段的实现记录。定时任务的浏览器授权机制已移除，现行行为见 [工具说明](03-tools.md)。
 ## 1. 目标与结论
 
 Avery 支持用户日常使用的 Chrome、Edge 和 ego lite，三者均通过 Avery Browser 扩展接入。ego lite 的当前接入规则见 [工具说明](03-tools.md#ego-lite-扩展接入)。浏览器扩展负责页面操作，本地桥接服务负责与 Agent、文件资源和 CronTask 通信。目标方案不再依赖隔离 Electron 浏览器、独立 Profile、`agent-browser` CLI 或远程调试端口。

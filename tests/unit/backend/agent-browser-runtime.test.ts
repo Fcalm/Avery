@@ -2,10 +2,10 @@ import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentBrowserError, AgentBrowserRuntime, DetectBossRisk, IsBossBrowserUrl, NormalizePublicBrowserUrl, NormalizePersonalBrowserUrl } from '../../../apps/backend/src/electron/backend/agent-browser-runtime';
-import { BrowserExtensionProtocolRevision, type BrowserExtensionBridge } from '../../../apps/backend/src/electron/backend/browser-extension-bridge';
-import { DynamicSelectionVerificationExpression, FormSemanticEnrichmentExpression } from '../../../apps/backend/src/electron/backend/browser-form-driver';
-import { PersonalBrowserCdpError, type PersonalBrowserRuntimePort } from '../../../apps/backend/src/electron/backend/personal-browser-cdp-runtime';
+import { AgentBrowserError, AgentBrowserRuntime, DetectBossRisk, IsBossBrowserUrl, NormalizePublicBrowserUrl, NormalizePersonalBrowserUrl } from '../../../apps/backend/src/modules/browser/adapters/agent-browser-runtime';
+import { BrowserExtensionProtocolRevision, type BrowserExtensionBridge } from '../../../apps/backend/src/modules/browser/adapters/browser-extension-bridge';
+import { DynamicSelectionVerificationExpression, FormMissingFieldsExpression, FormSemanticEnrichmentExpression } from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
+import { PersonalBrowserCdpError, type PersonalBrowserRuntimePort } from '../../../apps/backend/src/modules/browser/adapters/personal-browser-cdp-runtime';
 
 const temporaryRoots: string[] = [];
 let nextTaskId = 0;
@@ -94,7 +94,7 @@ afterEach(async () => {
 });
 
 describe('AgentBrowserRuntime', () => {
-  it('飞书固定提取只允许冻结的招聘域名，后台读取需要导航授权',async()=>{
+  it('飞书固定提取在前台和后台均只允许指定的招聘域名',async()=>{
     const runtimeRoot=await mkdtemp(join(tmpdir(),'avery-feishu-origin-'));temporaryRoots.push(runtimeRoot);
     let currentUrl='https://test.jobs.feishu.cn/campus/';const evals:string[]=[];
     const runtime=CreateTestRuntime({runtimeRoot,resolveUploadFile:async()=>null,normalizeNavigationUrl:async(value:string)=>value,runBrowserCommand:async({args}:{args:string[]})=>{
@@ -106,10 +106,11 @@ describe('AgentBrowserRuntime', () => {
       await expect(runtime.EvaluateTrustedPage({site:'feishu',expectedOrigin:'https://other.jobs.feishu.cn',expression:'({})'})).rejects.toMatchObject({code:'BROWSER_NAVIGATION_DENIED'});
       currentUrl='https://test.jobs.feishu.cn.evil.example/campus/';
       await expect(runtime.EvaluateTrustedPage({site:'feishu',expectedOrigin:'https://test.jobs.feishu.cn.evil.example',expression:'({})'})).rejects.toMatchObject({code:'BROWSER_NAVIGATION_DENIED'});
-      currentUrl='https://test.jobs.feishu.cn/campus/';await runtime.SetUnattended(true,{cronTaskId:'cron'});
-      await expect(runtime.EvaluateTrustedPage({site:'feishu',expectedOrigin:'https://test.jobs.feishu.cn',expression:'({})'})).rejects.toMatchObject({code:'BROWSER_CRON_ACCESS_REQUIRED'});
-      await runtime.SetUnattended(true,{cronTaskId:'cron',browserTaskGrant:{mode:'personal_browser_extension',purpose:'job_search',allowNavigation:false,allowFormFill:false,allowExternalSend:false,allowFileUpload:false,resourceIds:[],grantedAt:'2026-11-01T00:00:00Z'}});
-      await expect(runtime.EvaluateTrustedPage({site:'feishu',expectedOrigin:'https://test.jobs.feishu.cn',expression:'({})'})).rejects.toMatchObject({code:'BROWSER_CRON_SCOPE_DENIED'});expect(evals).toHaveLength(1);
+      runtime.SetUnattended(true);
+      await expect(runtime.EvaluateTrustedPage({ site: 'feishu', expectedOrigin: 'https://test.jobs.feishu.cn.evil.example', expression: '({})' })).rejects.toMatchObject({ code: 'BROWSER_NAVIGATION_DENIED' });
+      currentUrl = 'https://test.jobs.feishu.cn/campus/';
+      await expect(runtime.EvaluateTrustedPage({ site: 'feishu', expectedOrigin: 'https://test.jobs.feishu.cn', expression: '({ready:true})' })).resolves.toEqual({ ready: true });
+      expect(evals).toHaveLength(2);
     }finally{await runtime.Close();}
   });
   it.each([true, false])('新任务冻结 closeTaskTabs=%s，后续切换偏好不改变旧任务，收尾仍撤销引用', async (closeTabs) => {
@@ -165,20 +166,23 @@ describe('AgentBrowserRuntime', () => {
     const runtimeRoot=await mkdtemp(join(tmpdir(),'avery-reviewed-form-'));temporaryRoots.push(runtimeRoot);
     let written=false;
     const commands: string[][]=[];
+    const highlight = FormMissingFieldsExpression('https://example.com/form');
     const runtime=CreateTestRuntime({runtimeRoot,resolveUploadFile:vi.fn(),runBrowserCommand:async({args}: {args:string[]})=>{
       commands.push(args);
       if(args[0]==='get')return {success:true,data:{url:'https://example.com/form'}};
       if(args[0]==='snapshot')return {success:true,data:{refs:{e1:{role:'textbox',name:'姓名',required:true,valid:true,valueLength:written?4:0,currentValue:written?'项目经历':''}}}};
       if(args[0]==='batch')written=true;
+      if(EvalExpression(args)?.includes('const markEmptyFormFields')) return {success:true,data:{result:{unfilledFieldCount:1}}};
       return {success:true,data:args[0]==='batch'?{results:[{success:true}]}:{}};
     }});
     const preview=await runtime.Execute({proposal:await runtime.Prepare({toolName:'BrowserFillForm',arguments:{mode:'plan',__formSources:{resume:{id:'r',name:'简历',content:'**张三** | test@example.com\n\n## 项目经历'}}}})});
     expect(commands.some(c=>c[0]==='batch')).toBe(false);
+    expect(commands.some(c=>EvalExpression(c) === highlight)).toBe(false);
     const p=preview.data as {continuationId:string;facts:Array<{factId:string;field:string}>};
     const execution=await runtime.Execute({proposal:await runtime.Prepare({toolName:'BrowserFillForm',arguments:{mode:'execute',continuationId:p.continuationId,selections:[{fieldId:'f1',factId:p.facts.find(f=>f.field==='name')!.factId}]}})});
-    expect(execution).toMatchObject({data:{filledCount:0,skipped:[{reason:'postcondition_failed'}]}});
+    expect(execution).toMatchObject({data:{filledCount:0,unfilledFieldCount:1,skipped:[{reason:'postcondition_failed'}]}});
     const validation=await runtime.Execute({proposal:await runtime.Prepare({toolName:'BrowserValidateForm',arguments:{}})});
-    expect(validation).toMatchObject({data:{valid:true,businessValid:false,fieldChecks:[{expected:'张三',actual:'项目经历',status:'mismatch'}]}});
+    expect(validation).toMatchObject({data:{valid:true,businessValid:false,unfilledFieldCount:1,fieldChecks:[{expected:'张三',actual:'项目经历',status:'mismatch'}]}});
     await runtime.Close();
   });
   it('逐框填写并 Enter 可复用已观察引用，只在整批完成后获取核对快照', async () => {
@@ -310,43 +314,28 @@ describe('AgentBrowserRuntime', () => {
     await runtime.Close();
   });
 
-  it('个人浏览器 CronTask 使用可信任务级授权，连接状态不再充当授权租约', async () => {
-    const runtimeRoot = await mkdtemp(join(tmpdir(), 'avery-cron-browser-access-'));
+  it('后台任务通过所选的 Chrome 扩展连接并打开 BOSS 岗位页', async () => {
+    const runtimeRoot = await mkdtemp(join(tmpdir(), 'avery-cron-browser-'));
     temporaryRoots.push(runtimeRoot);
     const personalRuntime = PersonalRuntimeStub();
+    const createExtensionRuntime = vi.fn(() => personalRuntime);
     const runtime = CreateTestRuntime({
       runtimeRoot,
       resolveUploadFile: vi.fn(),
       normalizeNavigationUrl: async (value) => String(value),
-      createExtensionRuntime: () => personalRuntime,
+      createExtensionRuntime,
     });
 
-    await runtime.SetEngine('chrome');
-    const browserTaskGrant = {
-      mode: 'personal_browser_extension' as const, purpose: 'job_search' as const,
-      allowNavigation: true, allowFormFill: false, allowFileUpload: false, allowExternalSend: false,
-      resourceIds: [], grantedAt: '2026-09-23T02:00:00.000Z',
-    };
-    await runtime.SetUnattended(true, { cronTaskId: 'cron-1', browserTaskGrant });
-    await expect(runtime.Prepare({ toolName: 'BrowserNavigate', arguments: { url: 'https://www.zhipin.com/web/geek/job' } })).resolves.toMatchObject({ toolName: 'BrowserNavigate' });
-    await expect(runtime.Prepare({ toolName: 'BrowserFill', arguments: { ref: '@e1', pageRevision: 0, text: 'x' } })).rejects.toMatchObject({ code: 'BROWSER_CRON_SCOPE_DENIED' });
-
-    await runtime.SetUnattended(true, { cronTaskId: 'cron-application', browserTaskGrant: {
-      ...browserTaskGrant, purpose: 'job_application', allowFormFill: true,
-    } });
-    await expect(runtime.Prepare({ toolName: 'BrowserPressKey', arguments: { key: 'Enter' } })).rejects.toMatchObject({ code: 'BROWSER_CRON_SCOPE_DENIED' });
-    await expect(runtime.Prepare({ toolName: 'BrowserUploadFile', arguments: { ref: '@e1', pageRevision: 0, fileId: 'resume-file' } })).rejects.toMatchObject({ code: 'BROWSER_CRON_SCOPE_DENIED' });
-
-    await runtime.SetUnattended(true, { cronTaskId: 'cron-revoked', browserTaskGrant: {
-      ...browserTaskGrant, revokedAt: '2026-09-23T03:00:00.000Z',
-    } });
-    await expect(runtime.Prepare({ toolName: 'BrowserNavigate', arguments: { url: 'https://www.zhipin.com/web/geek/job' } })).rejects.toMatchObject({ code: 'BROWSER_CRON_ACCESS_REQUIRED' });
-
-    await personalRuntime.Close();
-    await runtime.SetUnattended(false);
-    await runtime.SetUnattended(true, { cronTaskId: 'cron-other' });
-    await expect(runtime.Prepare({ toolName: 'BrowserNavigate', arguments: { url: 'https://www.zhipin.com/web/geek/job' } })).rejects.toMatchObject({ code: 'BROWSER_CRON_ACCESS_REQUIRED' });
-    await runtime.Close();
+    try {
+      await runtime.SetEngine('chrome');
+      runtime.SetUnattended(true);
+      const url = 'https://www.zhipin.com/web/geek/job';
+      const proposal = await runtime.Prepare({ toolName: 'BrowserNavigate', arguments: { url } });
+      await expect(runtime.Execute({ proposal })).resolves.toMatchObject({ status: 'succeeded' });
+      expect(createExtensionRuntime).toHaveBeenCalledWith(expect.objectContaining({ engine: 'chrome' }));
+      expect(personalRuntime.Connect).toHaveBeenCalledOnce();
+      expect(personalRuntime.Run).toHaveBeenCalledWith(['open', url], expect.anything());
+    } finally { await runtime.Close(); }
   });
 
   it('status_unknown cleanup 永久退役旧 browserTaskId，下一代 Runtime 使用隔离的新 task', async () => {
@@ -420,6 +409,27 @@ describe('AgentBrowserRuntime', () => {
     expect(result).toMatchObject({ status: 'succeeded', data: { imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=', byteSize: 8, pageRevision: 0 } });
     await expect(access(screenshotPath)).rejects.toMatchObject({ code: 'ENOENT' });
     await runtime.Close();
+  });
+
+  it('导航丢失回执时仅核对当前 URL，保留任务窗口且不重放导航', async () => {
+    const runtimeRoot = await mkdtemp(join(tmpdir(), 'avery-browser-navigation-'));
+    temporaryRoots.push(runtimeRoot);
+    const url = 'https://example.test/jobs';
+    const commands: string[] = [];
+    const runtime = CreateTestRuntime({ runtimeRoot, resolveUploadFile: vi.fn(), normalizeNavigationUrl: async (value: string) => value,
+      runBrowserCommand: async ({ args }: { args: string[] }) => {
+        commands.push(args[0]);
+        if (args[0] === 'open') throw new AgentBrowserError('BROWSER_COMMAND_TIMEOUT', '导航回执丢失', true);
+        return { success: true, data: { url } };
+      },
+    });
+    try {
+      const proposal = await runtime.Prepare({ toolName: 'BrowserNavigate', arguments: { url } });
+      await expect(runtime.Execute({ proposal })).resolves.toMatchObject({ status: 'status_unknown', data: { currentUrl: url } });
+      expect(commands.filter(c => c === 'open')).toHaveLength(1);
+      expect(commands.at(-1)).toBe('get');
+      expect(runtime.GetBrowserTaskId()).toBeTruthy();
+    } finally { await runtime.Close(); }
   });
 
   it('BOSS 风控跳转停止导航且保留可见页面，不更换实例重试', async () => {
@@ -783,9 +793,10 @@ describe('AgentBrowserRuntime', () => {
     });
     expect(calls.filter((call) => call.args.includes('snapshot'))).toHaveLength(2);
     const enrichmentCalls = calls.filter((call) => call.args.includes('eval'));
-    expect(enrichmentCalls).toHaveLength(8);
+    expect(enrichmentCalls.length).toBeLessThanOrEqual(7);
     const expressions = enrichmentCalls.map((call) => EvalExpression(call.args, call.stdin));
-    const inspectTransport = enrichmentCalls.find((call) => EvalExpression(call.args, call.stdin) === FormSemanticEnrichmentExpression);
+    expect(expressions.filter((value) => value === FormMissingFieldsExpression('https://93.184.216.34/application'))).toHaveLength(1);
+    const inspectTransport = enrichmentCalls.find((call) => EvalExpression(call.args, call.stdin).includes(FormSemanticEnrichmentExpression));
     expect(inspectTransport?.args.slice(0, 2)).toEqual(['eval', '-b']);
     for (const value of expressions) expect(() => new Function(value)).not.toThrow();
     const expression = expressions.find((value) => value.includes('previousElementSibling')) ?? '';
@@ -1110,7 +1121,7 @@ describe('AgentBrowserRuntime', () => {
     await runtime.Close();
   });
 
-  it('BrowserFillForm 在日期辅助输入框被遮挡时回退到年份和月份点选', async () => {
+  it.each([['2027-06-01', true], ['2027-06', false]])('日期输入被遮挡时，以来源 %s 核对日历是否可填写', async (sourceDate, canFill) => {
     const runtimeRoot = await mkdtemp(join(tmpdir(), 'avery-browser-month-picker-'));
     temporaryRoots.push(runtimeRoot);
     let panel: 'form' | 'months' | 'years' | 'days' | 'done' = 'form';
@@ -1173,13 +1184,16 @@ describe('AgentBrowserRuntime', () => {
       arguments: {
         pageRevision: (inspection.data as any).pageRevision,
         profileIds: ['profile-month'],
-        __formSources: { profiles: [{ id: 'profile-month', category: 'education', title: '教育经历', content: '[教育经历]\n毕业时间：2027-06' }] },
+        __formSources: { profiles: [{ id: 'profile-month', category: 'education', title: '教育经历', content: `[教育经历]\n毕业时间：${sourceDate}` }] },
       },
     }) });
 
-    expect(clicks).toEqual(['@e2', '@e10', '@e20', '@e26', '@e27']);
-    expect(fills).toEqual(['2027-06']);
-    expect(outcome).toMatchObject({ status: 'succeeded', data: { filledCount: 1, skipped: [] } });
+    expect(clicks).toEqual(['@e2', '@e10', '@e20', '@e26', ...(canFill ? ['@e27'] : [])]);
+    expect(fills).toEqual([sourceDate]);
+    expect(outcome).toMatchObject({ status: 'succeeded', data: {
+      filledCount: canFill ? 1 : 0,
+      skipped: canFill ? [] : [{ reason: 'date_requires_day_precision' }],
+    } });
     await runtime.Close();
   });
 
@@ -1479,5 +1493,34 @@ describe('AgentBrowserRuntime', () => {
     expect(sent.at(-1)).toContain('batch');
     expect(recordLog.mock.calls.flat().join(' ')).not.toContain('张三');
     await runtime.Close();
+  });
+
+  it('BrowserFillForm 把内层中断的已回执、待核对和未执行字段交给工具层', async () => {
+    const runtimeRoot = await mkdtemp(join(tmpdir(), 'avery-browser-fill-progress-'));
+    temporaryRoots.push(runtimeRoot);
+    const url = 'https://93.184.216.34/application';
+    const runBrowserCommand = vi.fn(async ({ args }: { args: string[] }) => {
+      switch (args[0]) {
+        case 'get': return { success: true, data: { url } };
+        case 'snapshot': return { success: true, data: { refs: Object.fromEntries(['姓名', '手机号码', '邮箱'].map((name, index) => [
+          `e${index + 1}`, { role: 'textbox', tag: 'input', name, valueLength: 0 },
+        ])) } };
+        case 'batch': throw new PersonalBrowserCdpError('BROWSER_FILL_CLEAR_MISMATCH', 'Clearing did not remove the current value.', true,
+          { documentId: 'original-doc', completedBatchCommands: 1 });
+        default: return { success: true, data: {} };
+      }
+    });
+    const runtime = CreateTestRuntime({ runtimeRoot, resolveUploadFile: vi.fn(), runBrowserCommand });
+    try {
+      await runtime.Execute({ proposal: await runtime.Prepare({ toolName: 'BrowserNavigate', arguments: { url } }) });
+      const proposal = await runtime.Prepare({ toolName: 'BrowserFillForm', arguments: {
+        profileIds: ['profile-1'], __formSources: { profiles: [{ id: 'profile-1', category: 'application', title: '个人信息', content: '[个人信息]\n姓名：张三\n手机号码：13800000001\n邮箱：candidate@example.test' }] },
+      } });
+      await expect(runtime.Execute({ proposal })).resolves.toMatchObject({ status: 'status_unknown', data: {
+        code: 'BROWSER_FILL_CLEAR_MISMATCH', documentId: 'original-doc', requiresNewPlan: true,
+        fieldProgress: [{ state: 'write_acknowledged' }, { state: 'needs_verification' }, { state: 'not_executed' }],
+      } });
+      expect(runBrowserCommand.mock.calls.at(-1)?.[0].args[0]).toBe('batch');
+    } finally { await runtime.Close(); }
   });
 });

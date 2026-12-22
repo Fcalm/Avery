@@ -1,3 +1,5 @@
+import type { BrowserTaskCleanupOutcome, BrowserWorkspaceScope } from '../application/browser-session-port';
+import { VerifyRedrawnSelect } from '../domain/form-verification';
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as dns } from 'node:dns';
 import { existsSync, realpathSync, statSync } from 'node:fs';
@@ -5,14 +7,14 @@ import { mkdir, readFile, unlink } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as Delay } from 'node:timers/promises';
-import type { BrowserActionProposal, BrowserAutomationPort, BrowserEngine, BrowserTaskGrantSnapshot, BrowserToolName } from '@avery/agent-sdk';
+import type { BrowserActionProposal, BrowserAutomationPort, BrowserEngine, BrowserToolName } from '@avery/agent-sdk';
 import {
   PersonalBrowserCdpError,
   type PersonalBrowserRuntimePort,
 } from './personal-browser-cdp-runtime';
-import { BrowserExtensionBridge, BrowserExtensionBridgeError, type BrowserTaskCleanupOutcome } from './browser-extension-bridge';
+import { BrowserExtensionBridge, BrowserExtensionBridgeError } from './browser-extension-bridge';
 import { CreatePersonalBrowserExtensionRuntime } from './personal-browser-extension-runtime';
-import { EgoBrowserRuntimeProvider, type EgoBrowserProvider, type EgoWorkspaceBinding, type EgoWorkspaceRuntime } from './ego-browser-runtime';
+import { EgoBrowserRuntimeProvider, type EgoBrowserProvider, type EgoWorkspaceRuntime } from './ego-browser-runtime';
 import {
   AgentBrowserError,
   BrowserFormService,
@@ -21,11 +23,12 @@ import {
   type FormFillOperation,
   type FormFillPlan,
   type BrowserFormPreparation,
-} from './browser-form-service';
+} from '../application/browser-form-service';
 import { BrowserFormDriver } from './browser-form-driver';
-import { BrowserFormReviewService, FindOperationField, OperationValueMatches, type FormSelection } from './browser-form-review';
+import type { FormHighlightResult } from '../domain/form-model';
+import { BrowserFormReviewService, FindOperationField, OperationValueMatches, type FormSelection } from '../application/browser-form-review';
 
-export { AgentBrowserError } from './browser-form-service';
+export { AgentBrowserError } from '../application/browser-form-service';
 
 // 浏览器命令和 BrowserFillForm 使用同一 120 秒上限；动态控件不能再被额外的短字段超时提前截断。
 const DefaultCommandTimeoutMs = 120_000;
@@ -186,13 +189,6 @@ export interface AgentBrowserRuntimeOptions {
   recordLog?: (level: 'INFO' | 'WARN', event: string, detail: string) => void;
 }
 
-/** 当前会话的持久空间绑定和单次用户接管授权。 */
-export interface BrowserWorkspaceScope {
-  read(): EgoWorkspaceBinding | undefined;
-  save(workspace: EgoWorkspaceBinding | undefined): Promise<void>;
-  userApproved: boolean;
-}
-
 /** 浏览器任务串行 Runtime；页面引用、文件解析、取消与收尾策略均由此边界持有。 */
 export class AgentBrowserRuntime implements BrowserAutomationPort {
   private workspaceScope?: BrowserWorkspaceScope;
@@ -230,8 +226,6 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
   /** 策略随任务身份冻结；运行中修改设置仅影响下一次新任务，不能改变旧任务的断线清理。 */
   private readonly runtimeClosePolicies = new WeakMap<PersonalBrowserRuntimePort, boolean>();
   private readonly retiredBrowserTaskIds = new Set<string>();
-  private scheduledCronTaskId: string | null = null;
-  private scheduledBrowserTaskGrant: BrowserTaskGrantSnapshot | null = null;
 
   constructor(options: AgentBrowserRuntimeOptions) {
     this.runtimeRoot = resolve(options.runtimeRoot);
@@ -252,40 +246,9 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
     });
   }
 
-  /** 后台任务只接受持久 BrowserTaskGrant，不改变共享浏览器的可见性。 */
-  async SetUnattended(value: boolean, context: { cronTaskId?: string; browserTaskGrant?: BrowserTaskGrantSnapshot } = {}): Promise<void> {
+  /** 区分后台任务与交互会话的工作区管理能力。 */
+  SetUnattended(value: boolean): void {
     this.unattended = value;
-    this.scheduledCronTaskId = value && typeof context.cronTaskId === 'string' ? context.cronTaskId : null;
-    this.scheduledBrowserTaskGrant = value && context.browserTaskGrant?.mode === 'personal_browser_extension' && !context.browserTaskGrant.revokedAt
-      ? structuredClone(context.browserTaskGrant)
-      : null;
-  }
-
-  /** 授权来自可信 Cron Runner 读取的任务持久字段；浏览器在线状态由实际连接阶段独立校验。 */
-  private HasCronAccess(): boolean {
-    return this.unattended && Boolean(this.scheduledCronTaskId) && Boolean(this.scheduledBrowserTaskGrant);
-  }
-
-  /** 所有后台浏览器动作均由持久 Grant 二次校验；工具白名单和 fully_trusted 不能代替此门禁。 */
-  private AssertCronGrant(toolName: BrowserToolName, args: Record<string, unknown>, externalEffect = false): void {
-    if (!this.unattended) return;
-    const grant = this.scheduledBrowserTaskGrant;
-    if (!this.HasCronAccess() || !grant) {
-      throw new AgentBrowserError('BROWSER_CRON_ACCESS_REQUIRED', 'This CronTask has no active BrowserTaskGrant. Create and confirm a new task.');
-    }
-    const Deny = (capability: string): never => {
-      throw new AgentBrowserError('BROWSER_CRON_SCOPE_DENIED', `This CronTask BrowserTaskGrant does not allow ${capability}.`);
-    };
-    if (['BrowserNavigate', 'BrowserSwitchTab', 'BrowserGoBack'].includes(toolName) && !grant.allowNavigation) Deny('browser navigation');
-    if (['BrowserFill', 'BrowserFillForm', 'BrowserSelect', 'BrowserSetChecked'].includes(toolName) && !grant.allowFormFill) Deny('form filling');
-    if (toolName === 'BrowserUploadFile') {
-      if (!grant.allowFileUpload) Deny('file upload');
-      const fileId = String(args.fileId ?? '');
-      if (!fileId || !grant.resourceIds.includes(`file:${fileId}`)) Deny('this file resource');
-    }
-    if (toolName === 'BrowserClick' && !externalEffect && !grant.allowNavigation && !grant.allowFormFill) Deny('page interaction');
-    if (toolName === 'BrowserPressKey' && !externalEffect && !grant.allowNavigation && !grant.allowFormFill) Deny('keyboard interaction');
-    if (externalEffect && !grant.allowExternalSend) Deny('external sending or submission');
   }
 
   /** 切换浏览器时收回旧任务页和引用。 */
@@ -305,17 +268,16 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
   }
 
   /** ego 首个命令创建专属空间；Chrome/Edge 只建立扩展连接，标签页按需创建。 */
-  private async EnsurePersonalBrowserRuntime(options: { signal?: AbortSignal; deadline?: number } = {}): Promise<PersonalBrowserRuntimePort> {
+  private async EnsurePersonalBrowserRuntime(options: { signal?: AbortSignal; deadline?: number } = {}, resumeWorkspace = false): Promise<PersonalBrowserRuntimePort> {
     const scope = this.workspaceScope;
     const workspace = scope?.read();
     if (this.browserEngine === 'ego' && this.egoTaskError && !workspace) throw new AgentBrowserError(this.egoTaskError.code, this.egoTaskError.message);
-    if (workspace && workspace.state !== 'agent' && !scope?.userApproved) {
-      throw new AgentBrowserError('BROWSER_WORKSPACE_CONFIRMATION_REQUIRED', 'Use BrowserWorkspace resume to confirm returning control of the original workspace.');
+    if (workspace && workspace.state !== 'agent' && !resumeWorkspace) {
+      throw new AgentBrowserError('BROWSER_WORKSPACE_RESUME_REQUIRED', 'Use BrowserWorkspace resume to continue on the original workspace.');
     }
     if (this.personalBrowserRuntime?.IsConnected() && !this.egoTaskError) return this.personalBrowserRuntime;
     if (this.personalBrowserRuntime) {
       const lostEgoSpace = this.browserEngine === 'ego';
-      // 连接状态不再承载任务授权；断线后可按任务持久授权重新建立受限连接。
       const cleanup = lostEgoSpace && workspace
         ? await this.RetireBrowserInstance(undefined, true)
         : await this.ReleasePersonalBrowserRuntime(this.personalBrowserRuntime, this.now() + BrowserTaskCleanupTimeoutMs);
@@ -335,7 +297,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         // 原生传输的目标枚举、导航和清理均限定在新建空间，绝不回退到个人标签页。
         runtime = await this.egoBrowserProvider.CreateRuntime({
           closeTabs, ...(scope ? { recoverable: true } : {}),
-          ...(workspace ? { workspace, userApproved: scope?.userApproved } : {}),
+          ...(workspace ? { workspace, reclaimWorkspace: resumeWorkspace } : {}),
         });
       } else {
         await this.browserExtensionBridge.EnsureConnected(this.browserEngine, options);
@@ -363,11 +325,10 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
       this.egoTaskError = null;
       this.lastRuntimeError = null;
       await this.SaveEgoWorkspace(runtime);
-      if (scope) scope.userApproved = false;
       return runtime;
     } catch (error) {
       if (error instanceof BrowserExtensionBridgeError) throw new AgentBrowserError(error.code, error.message, error.statusUnknown);
-      if (error instanceof PersonalBrowserCdpError) throw new AgentBrowserError(error.code, error.message, error.statusUnknown);
+      if (error instanceof PersonalBrowserCdpError) throw new AgentBrowserError(error.code, error.message, error.statusUnknown, error.writeEvidence);
       throw error;
     }
   }
@@ -429,9 +390,6 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
 
   private async RunNow(command: string[], options: { signal?: AbortSignal; deadline?: number; json?: boolean; stdin?: string } = {}): Promise<BrowserCommandEnvelope> {
     if (options.signal?.aborted) throw new AgentBrowserError('CANCELLED', 'Browser command was cancelled.');
-    if (this.unattended && !this.HasCronAccess()) {
-      throw new AgentBrowserError('BROWSER_CRON_ACCESS_REQUIRED', 'This CronTask was not authorized to use the personal browser when it was created. Create and confirm a new task.');
-    }
     const runtime = await this.EnsurePersonalBrowserRuntime(options);
     try {
       return await runtime.Run(command, options);
@@ -440,7 +398,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
       if (this.browserEngine === 'ego' && error instanceof PersonalBrowserCdpError && ['BROWSER_VISIBLE_USER_ACTION_REQUIRED', 'BROWSER_TASK_RETIRED', 'BROWSER_EGO_UNAVAILABLE'].includes(error.code)) {
         this.egoTaskError = { code: error.code, message: error.message };
       }
-      if (error instanceof PersonalBrowserCdpError) throw new AgentBrowserError(error.code, error.message, error.statusUnknown);
+      if (error instanceof PersonalBrowserCdpError) throw new AgentBrowserError(error.code, error.message, error.statusUnknown, error.writeEvidence);
       throw error;
     } finally { await this.SaveEgoWorkspace(runtime); }
   }
@@ -453,10 +411,19 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
   private async ExecuteFormFillPlan(
     plan: FormFillPlan,
     options: { signal?: AbortSignal; deadline?: number },
-  ): Promise<{ data: unknown; status: 'succeeded' }> {
+  ): Promise<{ data: unknown; status: 'succeeded' | 'status_unknown' }> {
     const completed: FormFillOperation[] = [];
     const skipped = [...plan.skipped];
     const hardDeadline = options.deadline ?? this.now() + 120_000;
+    if(plan.structurePreparation?.length) {
+      const structure=await this.formDriver.PrepareStructure(plan.structurePreparation,options);
+      if(structure.changed) {
+        this.InvalidateRefs();
+        return {status:'succeeded',data:{phase:'execute',completionScope:'structure_preparation_only',filledCount:0,
+          addedRecords:structure.addedRecords,requiresNewPlan:true,continuationId:plan.continuationId,
+          instruction:'Source-backed empty records were added. Request mode:plan with this continuationId, then review the newly observed fields before writing values.'}};
+      }
+    }
     if (this.formReviews.resumeImport.Current(this.currentUrl) && plan.continuationId) {
       await this.RefreshCurrentUrl(options.signal,hardDeadline);
       const current = await this.formDriver.InspectForm(options);
@@ -468,6 +435,15 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
       this.recordLog?.(code ? 'WARN' : 'INFO', 'browser.form_field',
         `phase=${phase} continuation=${plan.continuationId ?? 'none'} field=${operation.concept}:${operation.occurrence} kind=${operation.kind} ref=${operation.ref} elapsedMs=${elapsedMs}${code ? ` code=${code}` : ''}`);
     };
+    const FieldProgress = (operation: FormFillOperation, state: 'write_acknowledged' | 'verified' | 'needs_verification' | 'not_executed') => ({
+      fieldId: `field-${operation.ref.replace(/^@/, '')}`, label: operation.label, concept: operation.concept,
+      section: operation.targetSection, recordIndex: operation.targetRecordIndex, state,
+    });
+    const Interrupted = (error: AgentBrowserError, fieldProgress: Array<ReturnType<typeof FieldProgress>>) => ({
+      status: 'status_unknown' as const,
+      data: { code: error.code, message: error.message, documentId: error.writeEvidence?.documentId,
+        continuationId: plan.continuationId, requiresNewPlan: true, fieldProgress, skipped: skipped.slice(0, 100) },
+    });
     const DismissSafely = async (operation?: FormFillOperation) => {
       if (this.now() >= hardDeadline) return;
       try {
@@ -482,6 +458,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
       }
     };
     const ordinary = plan.operations.filter((operation) => operation.kind !== 'custom_select' && operation.kind !== 'custom_date');
+    const allDynamic = plan.operations.filter((candidate) => candidate.kind === 'custom_select' || candidate.kind === 'custom_date');
     if (ordinary.length) {
       const successful: FormFillOperation[] = [];
       // 传输层每批最多处理 30 条命令，但填写计划不设总数上限，超出部分继续发送下一批。
@@ -494,6 +471,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
           break;
         }
         const startedAt = this.now();
+        let attempted = batch;
         for (const operation of batch) LogField('start', operation, startedAt);
         try {
           const stdin = JSON.stringify(batch.map((operation) => operation.kind === 'check'
@@ -513,15 +491,27 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
               successful.push(operation);
               LogField('written', operation, startedAt);
             } else {
-              skipped.push({ fieldId: `field-${operation.ref.replace(/^@/, '')}`, label: operation.label, reason: 'command_failed' });
-              LogField('failed', operation, startedAt, 'command_failed');
+              const reason = results.length && (!result || result.code === 'BROWSER_STALE_PAGE_REF')
+                ? 'reinspect_after_page_change' : 'command_failed';
+              skipped.push({ fieldId: `field-${operation.ref.replace(/^@/, '')}`, label: operation.label, reason });
+              LogField('failed', operation, startedAt, reason);
             }
           }
         } catch (error) {
           if (options.signal?.aborted || (error instanceof AgentBrowserError && error.code === 'CANCELLED')) throw error;
-          // 已派发写操作但无法核实结果时，必须把不确定性上交给工具层暂停，不能跳到下一字段。
-          if (error instanceof AgentBrowserError && error.statusUnknown) throw error;
-          const reason = error instanceof AgentBrowserError && (error.statusUnknown || error.code === 'BROWSER_COMMAND_TIMEOUT')
+          if (error instanceof AgentBrowserError && error.statusUnknown) {
+            // 串行驱动知道哪一项中断；连接失联时只确认前序批次的回执。
+            const count = error.writeEvidence?.completedBatchCommands;
+            const interruptedAt = typeof count === 'number' && Number.isInteger(count) && count >= 0 && count < batch.length ? count : undefined;
+            if (interruptedAt !== undefined) attempted = batch.slice(0, interruptedAt + 1);
+            return Interrupted(error, [
+              ...successful.map(operation => FieldProgress(operation, 'write_acknowledged')),
+              ...batch.map((operation, index) => FieldProgress(operation, interruptedAt === undefined || index === interruptedAt
+                ? 'needs_verification' : index < interruptedAt ? 'write_acknowledged' : 'not_executed')),
+              ...[...ordinary.slice(offset + batch.length), ...allDynamic].map(operation => FieldProgress(operation, 'not_executed')),
+            ]);
+          }
+          const reason = error instanceof AgentBrowserError && error.code === 'BROWSER_COMMAND_TIMEOUT'
             ? 'field_timeout'
             : 'batch_failed';
           for (const operation of batch) {
@@ -531,7 +521,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
           }
           await DismissSafely();
         } finally {
-          this.formService.RecordAttempted(plan, batch);
+          this.formService.RecordAttempted(plan, attempted);
         }
       }
       if (successful.length) {
@@ -547,8 +537,9 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         }
         if (verifiedFields) {
           for (const operation of successful) {
-            const verified = FindOperationField(verifiedFields, operation);
+            const verified = FindOperationField(verifiedFields, operation) ?? VerifyRedrawnSelect(verifiedFields,operation);
             if (verified && OperationValueMatches(verified, operation)) {
+              if (operation.targetSelectId && verified.nodeIdentity) operation.targetNodeIdentity=verified.nodeIdentity;
               completed.push(operation);
               LogField('completed', operation, this.now());
             } else {
@@ -564,8 +555,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         }
       }
     }
-    const allDynamic = plan.operations.filter((candidate) => candidate.kind === 'custom_select' || candidate.kind === 'custom_date');
-    for (const operation of allDynamic) {
+    for (const [index, operation] of allDynamic.entries()) {
       if (this.now() >= softDeadline) {
         skipped.push({ fieldId: `field-${operation.ref.replace(/^@/, '')}`, label: operation.label, reason: 'execution_budget_deferred' });
         continue;
@@ -581,10 +571,11 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
           ? await this.formDriver.ExecuteCustomDate(operation, fieldOptions)
           : await this.formDriver.ExecuteCustomSelect(operation, fieldOptions);
         if (result.filled) {
-          completed.push(operation);
+          completed.push({...operation,...(result.selectionProof ? {selectionProof:result.selectionProof} : {})});
           LogField('completed', operation, startedAt);
         } else {
           const reason = result.reason ?? 'option_not_found';
+          if (reason === 'option_not_found' || reason === 'ambiguous_options') operation.confirmationRequired = true;
           skipped.push({ fieldId: `field-${operation.ref.replace(/^@/, '')}`, label: operation.label, reason,
             ...('observedOptions' in result ? { requestedValue: result.requestedValue, observedOptions: result.observedOptions,
               optionsTruncated: result.optionsTruncated, observationScope: result.observationScope,
@@ -593,8 +584,16 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         }
       } catch (error) {
         if (options.signal?.aborted || (error instanceof AgentBrowserError && error.code === 'CANCELLED')) throw error;
-        if (error instanceof AgentBrowserError && error.statusUnknown) throw error;
-        if (error instanceof AgentBrowserError && (error.statusUnknown || error.code === 'BROWSER_COMMAND_TIMEOUT')) {
+        if (error instanceof AgentBrowserError && error.statusUnknown) {
+          this.formService.RecordCompleted(plan, completed);
+          this.formReviews.RecordExecution(plan, this.currentUrl ?? '', completed);
+          return Interrupted(error, [
+            ...completed.map(field => FieldProgress(field, 'verified')),
+            FieldProgress(operation, 'needs_verification'),
+            ...allDynamic.slice(index + 1).map(field => FieldProgress(field, 'not_executed')),
+          ]);
+        }
+        if (error instanceof AgentBrowserError && error.code === 'BROWSER_COMMAND_TIMEOUT') {
           skipped.push({ fieldId: `field-${operation.ref.replace(/^@/, '')}`, label: operation.label, reason: 'field_timeout' });
           LogField('timeout', operation, startedAt, error.code);
           await DismissSafely(operation);
@@ -613,6 +612,8 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         this.formService.RecordAttempted(plan, [operation]);
       }
     }
+    this.formReviews.RecordExecution(plan, this.currentUrl ?? '', completed);
+    const highlights = await this.HighlightMissingFormFields({ ...options, deadline: hardDeadline });
     // URL 刷新仅用于补充结果，不能让已完成的填写因收尾读取超时而变成整次工具失败。
     if (this.now() < hardDeadline) {
       try {
@@ -648,10 +649,12 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
           control: operation.kind === 'fill' ? 'text' : operation.kind === 'check' ? 'radio' : 'select',
         })),
         skipped: skipped.slice(0, 100),
+        pendingConfirmation: skipped.filter(item=>item.reason==='option_not_found' || item.reason==='ambiguous_options'),
         missingFields: plan.missingFields,
+        ...highlights,
         ambiguous: plan.publicAmbiguous ?? [],
         unmatched: plan.unmatched,
-        remainingCount: skipped.filter((item) => item.reason === 'reinspect_after_selection' || item.reason === 'execution_budget_deferred').length,
+        remainingCount: skipped.filter((item) => item.reason === 'reinspect_after_selection' || item.reason === 'reinspect_after_page_change' || item.reason === 'execution_budget_deferred').length,
         done: !needsContinuation,
         ...(plan.continuationId ? { continuationId: plan.continuationId } : {}),
         pageRevision: this.pageRevision,
@@ -659,6 +662,24 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
       },
       status: 'succeeded',
     };
+  }
+
+  /** 标红失败只影响页面提示，不能使已经完成的写入重新变成未知结果。 */
+  private async HighlightMissingFormFields(options: { signal?: AbortSignal; deadline?: number }, observedFields?: FormField[]): Promise<FormHighlightResult | undefined> {
+    const url = this.currentUrl;
+    const deadline = Math.min(options.deadline ?? Infinity, this.now() + 3_000);
+    if (!url || IsBossBrowserUrl(url) || options.signal?.aborted || this.now() >= deadline) return;
+    try {
+      let review;
+      if (this.formReviews.HasExpectedValues(url)) {
+        const fields = observedFields ?? FormFields((await this.formDriver.InspectForm({...options,deadline})).data?.refs ?? {},this.pageRevision);
+        review = this.formReviews.HighlightReview(fields,url);
+      }
+      return await this.formDriver.HighlightMissingFields(url, { ...options, deadline },review);
+    } catch (error) {
+      this.recordLog?.('WARN', 'browser.form_highlight',
+        `code=${error instanceof AgentBrowserError ? error.code : 'highlight_failed'}`);
+    }
   }
 
   private InvalidateRefs(): void {
@@ -726,16 +747,11 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
 
   async Prepare({ toolName, arguments: raw }: { toolName: BrowserToolName; arguments: Record<string, unknown> }): Promise<BrowserActionProposal> {
     const args: Record<string, unknown> = { ...raw };
-    this.AssertCronGrant(toolName, args);
     let metadata: Record<string, unknown> = {};
     if (toolName === 'BrowserNavigate') {
       args.url = await this.normalizeNavigationUrl(args.url);
     }
     else if (this.running) await this.RefreshCurrentUrl();
-    const targetUrl = toolName === 'BrowserNavigate' ? args.url : this.currentUrl;
-    if (this.unattended && IsBossBrowserUrl(targetUrl) && !this.HasCronAccess()) {
-      throw new AgentBrowserError('BROWSER_CRON_ACCESS_REQUIRED', 'This CronTask was not authorized to use the personal browser when it was created. Create and confirm a new task.');
-    }
     if (toolName === 'BrowserFillForm') {
       const existingPlanId = typeof args.planId === 'string' ? args.planId : '';
       if (existingPlanId) {
@@ -799,7 +815,6 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
     const enter = toolName === 'BrowserPressKey' && /^(enter|return)$/i.test(String(args.key));
     const formPlanning = toolName === 'BrowserFillForm' && (args.mode ?? 'plan') === 'plan';
     const forceConfirmation = !formPlanning && (toolName === 'BrowserUploadFile' || strongAction || agreement || enter);
-    this.AssertCronGrant(toolName, args, forceConfirmation && toolName !== 'BrowserUploadFile');
     const risk: BrowserActionProposal['risk'] = formPlanning ? 'low' : forceConfirmation ? 'high'
       : ['BrowserFill', 'BrowserFillForm', 'BrowserSelect', 'BrowserSetChecked', 'BrowserClick'].includes(toolName) ? 'medium' : 'low';
     const summary = toolName === 'BrowserNavigate' ? `打开 ${String(args.url)}`
@@ -898,13 +913,28 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
           lastError = error;
           const code = error instanceof AgentBrowserError ? error.code : 'BROWSER_COMMAND_FAILED';
           this.lastRuntimeError = { code, message: error instanceof Error ? error.message : 'Browser navigation failed.' };
+          // 导航可能已经完成。保留任务页供只读核对，不能在读取地址前销毁它或再次打开目标。
+          if (error instanceof AgentBrowserError && error.statusUnknown && code !== 'BROWSER_SITE_RISK_DETECTED') {
+            this.InvalidateRefs();
+            const taskId = this.GetBrowserTaskId();
+            let observedUrl: string | undefined;
+            if (taskId && !signal?.aborted) {
+              try {
+                this.currentUrl = undefined;
+                const url = await this.RefreshCurrentUrl(signal, Math.min(deadline ?? Infinity, this.now() + 3000));
+                if (taskId === this.GetBrowserTaskId()) observedUrl = url;
+              } catch (probeError) {
+                if (probeError instanceof AgentBrowserError && ['BROWSER_SITE_RISK_DETECTED', 'CANCELLED'].includes(probeError.code)) throw probeError;
+              }
+            }
+            return { data: { code, message: error.message, currentUrl: observedUrl, pageRevision: this.pageRevision }, status: 'status_unknown' };
+          }
           // 风控页面必须留在可见窗口供用户核对，不能关闭后换新实例自动重试。
           if (code !== 'BROWSER_SITE_RISK_DETECTED' && !this.workspaceScope?.read()) await this.RetireBrowserInstance();
           // 导航不产生投递、上传或消息副作用；仅对传输/启动故障进行一次全新实例重试。
           const recoverable = error instanceof AgentBrowserError && !error.statusUnknown
             && ['BROWSER_COMMAND_FAILED', 'BROWSER_COMMAND_TIMEOUT', 'BROWSER_START_FAILED'].includes(error.code);
           if (attempt === 0 && recoverable && !signal?.aborted && !this.workspaceScope?.read()) continue;
-          if (error instanceof AgentBrowserError && error.statusUnknown) return { data: { code: error.code, message: error.message }, status: 'status_unknown' };
           throw error;
         }
       }
@@ -986,9 +1016,18 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         }
         if (proposal.toolName === 'BrowserValidateForm') {
           const validationMetadataAvailable = fields.some((field) => field.required !== undefined || field.valid !== undefined);
+          const verification = this.formReviews.Validate(fields, this.currentUrl ?? '', this.now());
+          const highlights = await this.HighlightMissingFormFields({ signal, deadline },fields);
+          const selectedGroups = new Set(fields.filter(f=>f.radioGroup && f.filled).map(f=>f.radioGroup));
+          const reportedGroups = new Set<string>();
           const issues = fields.flatMap((field) => {
             if (field.disabled || field.readOnly) return [];
-            if (field.required && field.filled === false) return [{ ref: field.ref, label: field.label, code: 'required' }];
+            // 原生单选组共用一次必填校验，同名但不同表单的控件不能互相满足。
+            if (field.required && field.filled === false && !(field.radioGroup && selectedGroups.has(field.radioGroup))) {
+              if (field.radioGroup && reportedGroups.has(field.radioGroup)) return [];
+              if (field.radioGroup) reportedGroups.add(field.radioGroup);
+              return [{ ref: field.ref, label: field.label, code: 'required' }];
+            }
             if (field.valid === false) return [{ ref: field.ref, label: field.label, code: 'invalid', ...(field.validationMessage ? { message: field.validationMessage } : {}) }];
             return [];
           });
@@ -998,7 +1037,8 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
               issues,
               inspectedFieldCount: fields.length,
               validationMetadataAvailable,
-              ...this.formReviews.Validate(fields, this.currentUrl ?? '', this.now()),
+              ...verification,
+              ...highlights,
               verificationScope: 'Retained values compared with Agent-reviewed sources and protected pre-upload values; native validity does not prove source semantics or application completeness.',
               pageRevision: this.pageRevision,
               currentUrl: this.currentUrl,
@@ -1038,7 +1078,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         this.lastRuntimeError = { code: error.code, message: error.message };
         await this.RetireBrowserInstance();
       }
-      if (error instanceof AgentBrowserError && error.statusUnknown) return { data: { code: error.code, message: error.message }, status: 'status_unknown' };
+      if (error instanceof AgentBrowserError && error.statusUnknown) return { data: { code: error.code, message: error.message, documentId: error.writeEvidence?.documentId }, status: 'status_unknown' };
       throw error;
     } finally {
       if (proposal.toolName === 'BrowserFillForm') this.formService.DeletePlan(String(args.planId ?? ''));
@@ -1060,7 +1100,6 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
       throw new AgentBrowserError('BROWSER_NAVIGATION_DENIED', 'The BOSS collector can only inspect a zhipin.com page.');
     }
     if (input.site === 'feishu') {
-      this.AssertCronGrant('BrowserNavigate', {});
       const current = new URL(currentUrl ?? 'about:blank');
       if (current.protocol !== 'https:' || !/(?:^|\.)(?:jobs\.feishu\.cn|jobs\.larkoffice\.com)$/.test(current.hostname) || current.origin !== input.expectedOrigin) {
         throw new AgentBrowserError('BROWSER_NAVIGATION_DENIED', 'The Feishu collector can only inspect the frozen recruitment origin.');
@@ -1165,7 +1204,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
     return this.RetireBrowserInstance(undefined, true);
   }
 
-  ManageWorkspace(action: 'open' | 'handoff' | 'resume' | 'close' | 'keep', options: { signal?: AbortSignal; deadline?: number }): Promise<{ state: string; needsConfirmation?: boolean }> {
+  ManageWorkspace(action: 'open' | 'handoff' | 'resume' | 'close' | 'keep', options: { signal?: AbortSignal; deadline?: number }): Promise<{ state: string }> {
     const task = this.commandTail.then(async () => {
       options.signal?.throwIfAborted();
       const scope = this.workspaceScope;
@@ -1175,18 +1214,9 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
         throw new AgentBrowserError('BROWSER_TASK_RETIRED', 'This operation requires an existing workspace.');
       }
       if (action === 'close' && !workspace) return { state: 'closed' };
-      if (workspace && workspace.state !== 'agent' && !scope.userApproved) {
-        if (action === 'resume') return { state: workspace.state, needsConfirmation: true };
-        throw new AgentBrowserError('BROWSER_WORKSPACE_CONFIRMATION_REQUIRED', 'The user controls this workspace. Request resume first.');
-      }
-      let runtime: EgoWorkspaceRuntime;
-      try { runtime = await this.EnsurePersonalBrowserRuntime(options); }
-      catch (error) {
-        if (action === 'resume' && error instanceof AgentBrowserError && error.code === 'BROWSER_VISIBLE_USER_ACTION_REQUIRED') {
-          return { state: 'delegated', needsConfirmation: true };
-        }
-        throw error;
-      }
+      // 接管时重新核对原生归属和页面，普通页面命令不接管用户控制中的空间。
+      if (action === 'resume') await this.SuspendWorkspace();
+      const runtime: EgoWorkspaceRuntime = await this.EnsurePersonalBrowserRuntime(options, action === 'resume');
       workspace = scope.read();
       if (!workspace) throw new AgentBrowserError('BROWSER_EGO_UNAVAILABLE', 'Ego did not return a workspace identity.');
       if (action === 'keep') {
@@ -1199,7 +1229,7 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
           await runtime.HandoffWorkspace(options.deadline ?? this.now() + BrowserTaskCleanupTimeoutMs);
           await scope.save({ ...workspace, state: 'delegated' });
         } finally { await this.SuspendWorkspace(); }
-        return { state: 'delegated', needsConfirmation: true };
+        return { state: 'delegated' };
       }
       if (action === 'close') {
         const outcome = await this.CloseTask(options);
@@ -1221,8 +1251,6 @@ export class AgentBrowserRuntime implements BrowserAutomationPort {
   async Close(): Promise<void> {
     await this.RetireBrowserInstance(undefined, Boolean(this.workspaceScope?.read()));
     if (this.closeBridgeOnClose) await this.browserExtensionBridge.Close().catch(() => undefined);
-    this.scheduledCronTaskId = null;
-    this.scheduledBrowserTaskGrant = null;
     this.unattended = false;
     this.lastRuntimeError = null;
     this.egoTaskError = null;

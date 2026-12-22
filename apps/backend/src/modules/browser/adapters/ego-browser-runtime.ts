@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { EgoBrowserBootstrap } from './ego-browser-bootstrap';
 import { BuildEgoNativeLaunch, IsEgoHostElevated } from './ego-browser-launcher';
 import { PersonalBrowserCdpError, PersonalBrowserCdpRuntime, type PersonalBrowserCommandOptions, type PersonalBrowserRuntimePort } from './personal-browser-cdp-runtime';
-import type { BrowserTaskCleanupOutcome } from './browser-extension-bridge';
+import type { BrowserTaskCleanupOutcome, EgoWorkspaceBinding } from '../application/browser-session-port';
 
 const ExecuteFile = promisify(execFile);
 const MaxFrameBytes = 24 * 1024 * 1024;
@@ -35,15 +35,6 @@ export async function ResolveEgoBrowserExecutable(): Promise<string | null> {
   return null;
 }
 
-export interface EgoWorkspaceBinding {
-  id: number;
-  name: string;
-  state: 'agent' | 'delegated' | 'released';
-  targetId?: string;
-  ownedTargetIds?: string[];
-  keep?: boolean;
-}
-
 export type EgoWorkspaceRuntime = PersonalBrowserRuntimePort & {
   GetWorkspace?(): EgoWorkspaceBinding | undefined;
   HandoffWorkspace?(deadline: number): Promise<BrowserTaskCleanupOutcome>;
@@ -53,7 +44,7 @@ interface EgoRuntimeOptions {
   closeTabs?: boolean;
   recoverable?: boolean;
   workspace?: EgoWorkspaceBinding;
-  userApproved?: boolean;
+  reclaimWorkspace?: boolean;
 }
 
 type SocketEvent = { data?: string; error?: Error; code?: number; reason?: string };
@@ -153,7 +144,7 @@ class EgoBrowserSocket {
     const script = `(${EgoBrowserBootstrap.toString()})(${JSON.stringify({
       port: address.port, token, name: this.config.workspace?.name ?? `Avery ${this.taskId}`,
       closeTabs: this.config.closeTabs, recoverable: this.config.recoverable,
-      resume: this.config.workspace, userApproved: this.config.userApproved,
+      resume: this.config.workspace, reclaimWorkspace: this.config.reclaimWorkspace,
     })})`;
     const launch = BuildEgoNativeLaunch(this.executable, script, await IsEgoHostElevated());
     if (this.closing || this.options.signal?.aborted) { this.close(); return; }

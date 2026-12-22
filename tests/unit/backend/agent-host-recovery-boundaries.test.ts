@@ -2,10 +2,10 @@ import { access, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
 import { CreateDefaultModules } from '../../../packages/agent-modules-defaults/src';
 import type { AgentMessage, AgentModules, AgentStreamEvent, ModelCompletion } from '../../../packages/agent-sdk/src';
-import type { ConversationRecorder } from '../../../apps/backend/src/electron/backend/conversation-recorder';
+import type { ConversationRecorder } from '../../../apps/backend/src/modules/conversations/application/conversation-recorder';
 
 const fixtureRoot = resolve(process.env.AVERY_TEST_ARTIFACT_DIR ?? tmpdir());
 const roots: string[] = [];
@@ -69,6 +69,25 @@ async function Fixture(startWaitingRun = true) {
 }
 
 describe('对话恢复和取消的故障边界', () => {
+  it('重启后旧版工作区确认卡不阻塞新的继续请求', async () => {
+    const fixture = await Fixture();
+    try {
+      const run = fixture.state.pausedRuns.get(fixture.input.requestId) as {
+        checkpoint: { pendingCall: { function: { name: string } } };
+      };
+      run.checkpoint.pendingCall.function.name = 'BrowserWorkspace';
+      await fixture.state.SaveState();
+    } finally { await fixture.host.Close(); }
+
+    const restarted = new AgentHost(fixture.options);
+    try {
+      const session = await restarted.GetSessionAssistantState(fixture.input.sessionId);
+      expect(session.pendingEvents).toEqual([]);
+      await expect(restarted.Send({ ...fixture.input, requestId: 'continue-without-card', content: '继续任务' }))
+        .resolves.toMatchObject({ accepted: true });
+      expect(fixture.stream).toHaveBeenCalledTimes(2);
+    } finally { await restarted.Close(); }
+  });
   it.each([1, 2, 3])('第 %i 次会话快照准备读取卡住时可取消，迟到结果不冻结新快照', async readIndex => {
     const { host, input, business, stream, events } = await Fixture(false);
     let entered!: () => void, release!: () => void;

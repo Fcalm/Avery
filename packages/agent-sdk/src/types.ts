@@ -1,5 +1,7 @@
 /** Agent 模块契约的基础类型：消息、模型增量、工具结果与业务只读快照形状。 */
 
+import type { ModelCapabilityValues, ResolvedModelConfiguration } from './model-capabilities';
+
 /** Transcript 消息角色；与既有 Chat Completions 协议保持一致。 */
 export type AgentRole = 'system' | 'user' | 'assistant' | 'tool';
 
@@ -445,6 +447,8 @@ export interface AttachmentDescriptor {
 
 /** 归一化后的受限业务上下文；确认模式只通过 Runtime Reminder 传递。 */
 export interface RuntimeContext {
+  /** 仅随对话首次用户消息注入；各 Run 仍使用自己的生效配置执行。 */
+  modelCapabilities?: ModelCapabilityValues & Pick<ResolvedModelConfiguration, 'source' | 'verified'>;
   /** 本轮宿主读取的连接事实，不能当作页面状态、执行回执或额外授权。 */
   browserConnection?: {
     checkedAt: string;

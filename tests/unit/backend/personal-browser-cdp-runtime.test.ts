@@ -6,11 +6,11 @@ import {
   PersonalBrowserCdpError,
   PersonalBrowserCdpRuntime,
   type PersonalBrowserCommandOptions,
-} from '../../../apps/backend/src/electron/backend/personal-browser-cdp-runtime';
+} from '../../../apps/backend/src/modules/browser/adapters/personal-browser-cdp-runtime';
 
 type Listener = (event: any) => void;
 const LongBossPhrasePreview = `发送常用语：${'长'.repeat(200)}…【部分内容已截断】`;
-type ResponseVariant = 'unknown-envelope' | 'unknown-runtime-remote';
+type ResponseVariant = 'unknown-envelope' | 'unknown-runtime-remote' | 'session' | 'wrong-session';
 
 class TranscriptSocket {
   readyState = 0;
@@ -22,9 +22,12 @@ class TranscriptSocket {
   selectionOnlyInput = false;
   fillStateChecks = 0;
   failFillStateAt?: number;
+  failFillValueAt?: number;
   readOnlyInput = false;
   controlValueMatches = true;
   unavailableViewport = false;
+  relocateOnActivation = false;
+  activationRelocated = false;
   readonly sent: Array<{ id: number; method: string; params: Record<string, any>; sessionId?: string }> = [];
   readonly sentOptions: PersonalBrowserCommandOptions[] = [];
   private readonly listeners = new Map<string, Listener[]>();
@@ -62,6 +65,8 @@ class TranscriptSocket {
       const isHostEvaluation = message.method === 'Runtime.evaluate'
         && String(message.params?.expression ?? '').includes('__host_test__');
       if (this.responseVariant === 'unknown-envelope' && isHostEvaluation) response.untrusted = true;
+      if (this.responseVariant === 'session' && message.sessionId) response.sessionId = message.sessionId;
+      if (this.responseVariant === 'wrong-session' && isHostEvaluation) response.sessionId = 'different-session';
       if (this.responseVariant === 'unknown-runtime-remote' && isHostEvaluation && response.result) {
         response.result = {
           ...response.result,
@@ -82,6 +87,7 @@ class TranscriptSocket {
   }
 
   private Result(message: { method: string; params: Record<string, any> }): Record<string, any> {
+    if(message.method==='Target.activateTarget'&&this.relocateOnActivation)this.activationRelocated=true;
     if (message.method === 'Target.getTargets') return { targetInfos: [{ targetId: 'anchor', type: 'page', url: this.anchorUrl }] };
     if (message.method === 'Target.createTarget') { this.targetClosed = false; return { targetId: 'task' }; }
     if (message.method === 'Target.attachToTarget') return { sessionId: 'task-session' };
@@ -96,7 +102,7 @@ class TranscriptSocket {
       if (expression.includes('const expectedFillValue =')) {
         this.fillStateChecks += 1;
         const valid = this.fillStateValid && this.fillStateChecks !== this.failFillStateAt;
-        const valueMatches = this.fillStateChecks !== 3 || this.fillValueMatches;
+        const valueMatches = this.fillStateChecks !== this.failFillValueAt && (this.fillStateChecks !== 3 || this.fillValueMatches);
         return { result: { type: 'object', value: { fillStateValid: valid && valueMatches, focused: valid, valueMatches } } };
       }
       // SnapshotExpression itself now reports readyState, so recognize the
@@ -137,12 +143,13 @@ class TranscriptSocket {
       }
       if (expression.includes('readyState: document.readyState')) return { result: { type: 'object', value: { url: this.anchorUrl, readyState: 'complete' } } };
       if (expression.includes("element.type !== 'file'")) return { result: { type: 'object', objectId: 'boss-file-input' } };
-      if (expression.includes("element.type !== 'date'")) return { result: { type: 'object', value: { filled: true, value: '2000-01-15' } } };
+      if (expression.includes("const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')")) return { result: { type: 'object', value: { filled: true } } };
       if (expression.includes('elementFromPoint')) {
         if (this.unavailableViewport) return { result: { type: 'object', value: { unavailableViewport: true } } };
         const input = expression.includes('"tag":"input"');
         const date = expression.includes('"type":"date"');
-        return { result: { type: 'object', value: { stale: false, x: input ? 100 : 200, y: 60, tag: input ? 'input' : 'button', type: input ? (date ? 'date' : 'search') : '', disabled: false, readOnly: this.readOnlyInput, selectionOnly: this.selectionOnlyInput } } };
+        const month = expression.includes('"type":"month"');
+        return { result: { type: 'object', value: { stale: false, x: this.activationRelocated ? 400 : input ? 100 : 200, y: 60, tag: input ? 'input' : 'button', type: input ? (date ? 'date' : month ? 'month' : 'search') : '', disabled: false, readOnly: this.readOnlyInput, selectionOnly: this.selectionOnlyInput } } };
       }
     }
     if (message.method === 'Page.captureScreenshot') return { data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64') };
@@ -228,6 +235,17 @@ afterEach(async () => {
 });
 
 describe('PersonalBrowserCdpRuntime', () => {
+  it.each(['click','fill','check'] as const)('%s 在标签页激活改变布局时使用新坐标',async(command)=>{
+    let socket!:TranscriptSocket;
+    const runtime=new PersonalBrowserCdpRuntime({endpoint:'ws://127.0.0.1:9222/devtools/browser/test-id',webSocketFactory:()=>{socket=new TranscriptSocket();return socket;},delay:async()=>{}});
+    try {
+      await runtime.Connect();
+      if(command==='check')socket.snapshotItems=[{selector:'#check',tag:'input',role:'checkbox',type:'checkbox',name:'测试选项'}];
+      await runtime.Run(['snapshot']);socket.relocateOnActivation=true;
+      await runtime.Run(command==='fill'?['fill','@e1','测试值']:command==='check'?['check','@e1']:['click','@e2']);
+      expect(socket.sent.find(message=>message.method==='Input.dispatchMouseEvent'&&message.params.type==='mousePressed')?.params.x).toBe(400);
+    } finally {await runtime.Close();}
+  });
   it('P0：插入与重排不改变已有节点编号，换文档后不复用旧编号', async () => {
     const socket = new TranscriptSocket();
     const runtime = new PersonalBrowserCdpRuntime({ endpoint: 'ws://127.0.0.1:9222/devtools/browser/test-id', webSocketFactory: () => socket, delay: async () => undefined });
@@ -252,8 +270,8 @@ describe('PersonalBrowserCdpRuntime', () => {
     class Element {}
     Object.setPrototypeOf(original, Element.prototype);
     const evaluate = new Function('globalThis', 'HTMLElement', `const location = { hostname: 'example.com', pathname: '/' }; return ${expression}`);
-    expect(evaluate({ __averySnapshotNodes: { nodes: new Map([[1, new WeakRef(original)]]) } }, Element)).toEqual({ stale: true });
-    expect(evaluate({ __averySnapshotNodes: { nodes: new Map() } }, Element)).toEqual({ stale: true });
+    expect(evaluate({ __averySnapshotNodes: { nodes: new Map([[1, new WeakRef(original)]]) } }, Element)).toEqual({ stale: true, reason: 'node_disconnected' });
+    expect(evaluate({ __averySnapshotNodes: { nodes: new Map() } }, Element)).toEqual({ stale: true, reason: 'node_disconnected' });
     expect(expression).not.toContain('document.querySelector(expected.selector)');
   });
 
@@ -319,10 +337,11 @@ describe('PersonalBrowserCdpRuntime', () => {
     const firstMouseMove = socket.sent.findIndex((message) => message.method === 'Input.dispatchMouseEvent'
       && message.params.type === 'mouseMoved');
     expect(firstMouseMove).toBeGreaterThan(0);
-    expect(socket.sent[firstMouseMove - 1]).toMatchObject({
-      method: 'Target.activateTarget',
-      params: { targetId: 'task' },
-    });
+    const beforeMove=socket.sent.slice(0,firstMouseMove);
+    const activation=beforeMove.map(message=>message.method).lastIndexOf('Target.activateTarget');
+    expect(activation).toBeGreaterThanOrEqual(0);
+    expect(beforeMove[activation]?.params).toEqual({targetId:'task'});
+    expect(beforeMove.slice(activation+1).some(message=>message.method==='Runtime.evaluate'&&String(message.params.expression).includes('elementFromPoint'))).toBe(true);
     expect(socket.sent.filter((message) => message.sessionId).every((message) => message.sessionId === 'task-session')).toBe(true);
     await runtime.Close();
   });
@@ -339,6 +358,7 @@ describe('PersonalBrowserCdpRuntime', () => {
       socket.failFillStateAt = failureAt;
       await expect(runtime.Run(['fill', '@e1', 'replacement'])).rejects.toMatchObject({
         code: 'BROWSER_COMMAND_FAILED', statusUnknown: failureAt !== 1,
+        ...(failureAt !== 1 ? { writeEvidence: { documentId: expect.any(String) } } : {}),
         message: expect.stringContaining(`(${['focus', 'clear', 'insert'][failureAt - 1]}: focus_lost)`),
       });
       expect(socket.sent.some(message => message.method === 'Input.insertText')).toBe(failureAt === 3);
@@ -390,7 +410,24 @@ describe('PersonalBrowserCdpRuntime', () => {
     try {
       await runtime.Run(['snapshot']);
       socket.controlValueMatches = false;
-      await expect(runtime.Run(command === 'select' ? ['select', '@e1', '目标'] : ['check', '@e1'])).rejects.toMatchObject({ code: 'BROWSER_COMMAND_FAILED', statusUnknown: true });
+      await expect(runtime.Run(command === 'select' ? ['select', '@e1', '目标'] : ['check', '@e1'])).rejects.toMatchObject({
+        code: 'BROWSER_CONTROL_VALUE_MISMATCH', statusUnknown: true, writeEvidence: { documentId: expect.any(String) },
+      });
+    } finally { await runtime.Close(); }
+  });
+
+  it('内层批次第二项清空失败时保留第一项回执并阻止剩余输入', async () => {
+    const socket = new TranscriptSocket();
+    socket.snapshotItems = ['first', 'blocked', 'remaining'].map(name => ({ selector: `#${name}`, tag: 'input', role: 'textbox', type: 'text', name }));
+    socket.failFillValueAt = 5;
+    const runtime = new PersonalBrowserCdpRuntime({ endpoint: 'ws://127.0.0.1:9222/devtools/browser/test-id', webSocketFactory: () => socket, delay: async () => undefined });
+    try {
+      await runtime.Run(['snapshot']);
+      await expect(runtime.Run(['batch'], { stdin: JSON.stringify(['@e1', '@e2', '@e3'].map(ref => ['fill', ref, 'value'])) })).rejects.toMatchObject({
+        code: 'BROWSER_FILL_CLEAR_MISMATCH', statusUnknown: true, writeEvidence: { documentId: expect.any(String), completedBatchCommands: 1 },
+      });
+      expect(socket.sent.filter(message => message.method === 'Input.insertText')).toHaveLength(1);
+      expect(socket.fillStateChecks).toBe(5);
     } finally { await runtime.Close(); }
   });
 
@@ -412,22 +449,23 @@ describe('PersonalBrowserCdpRuntime', () => {
     } finally { await runtime.Close(); }
   });
 
-  it('原生日期输入使用 value setter 写入并校验，不把 ISO 日期当作键盘文本', async () => {
+  it.each([['date','出生日期','2000-01-15'],['month','开始时间','2023-09']])('原生 %s 输入使用 value setter 写入并校验，不把日期当作键盘文本', async (type,label,value) => {
     let socket!: TranscriptSocket;
     const runtime = new PersonalBrowserCdpRuntime({
       endpoint: 'ws://127.0.0.1:9222/devtools/browser/test-id',
-      webSocketFactory: () => { socket = new TranscriptSocket('https://example.com/form', false, '出生日期'); return socket; },
+      webSocketFactory: () => { socket = new TranscriptSocket('https://example.com/form', false, label);
+        socket.snapshotItems=[{selector:'#semantic',tag:'input',role:'textbox',type,name:label,ariaLabel:label}];return socket; },
       delay: async () => undefined,
     });
 
     await runtime.Run(['snapshot']);
-    await expect(runtime.Run(['fill', '@e1', '2000-01-15'])).resolves.toMatchObject({
+    await expect(runtime.Run(['fill', '@e1', value])).resolves.toMatchObject({
       success: true,
-      data: { filled: true, textLength: 10 },
+      data: { filled: true, textLength: value.length },
     });
 
     const dateEvaluation = socket.sent.find((message) => message.method === 'Runtime.evaluate'
-      && String(message.params.expression ?? '').includes("element.type !== 'date'"));
+      && String(message.params.expression ?? '').includes("const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"));
     expect(dateEvaluation?.params.expression).toContain("Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')");
     expect(dateEvaluation?.params.expression).toContain("new Event('change', { bubbles: true })");
     expect(socket.sent.some((message) => message.method === 'Input.insertText')).toBe(false);
@@ -486,7 +524,18 @@ describe('PersonalBrowserCdpRuntime', () => {
     await runtime.Close();
   });
 
+  it('接受直连浏览器返回的原始会话标识', async () => {
+    const runtime = new PersonalBrowserCdpRuntime({
+      endpoint: 'ws://127.0.0.1:9222/devtools/browser/test-id',
+      webSocketFactory: () => new TranscriptSocket('https://example.com/', false, undefined, false, undefined, 'session'),
+    });
+    const encoded = Buffer.from('({ marker: "__host_test__" })').toString('base64');
+    await expect(runtime.Run(['eval', '-b', encoded])).resolves.toMatchObject({ data:{ result:{ ok:true } } });
+    await runtime.Close();
+  });
+
   it.each([
+    ['wrong session', 'wrong-session' as const, 'response envelope contains unknown or invalid fields'],
     ['unknown CDP envelope field', 'unknown-envelope' as const, 'response envelope contains unknown or invalid fields'],
     ['unknown Runtime.RemoteObject field', 'unknown-runtime-remote' as const, 'unknown or invalid remote object'],
   ])('rejects %s instead of passing it to the Host', async (_label, variant, message) => {
@@ -504,6 +553,19 @@ describe('PersonalBrowserCdpRuntime', () => {
     expect(caught).toBeInstanceOf(PersonalBrowserCdpError);
     expect((caught as Error).message).toContain(message);
     await runtime.Close();
+  });
+
+  it.each(['unknown-envelope','unknown-runtime-remote'] as const)('单选写事务的 %s 损坏回执进入未知状态，不能重放', async variant => {
+    let socket!:TranscriptSocket;
+    const runtime=new PersonalBrowserCdpRuntime({endpoint:'ws://127.0.0.1:9222/devtools/browser/test-id',
+      webSocketFactory:()=>{socket=new TranscriptSocket('https://example.com/form',false,undefined,false,undefined,variant);return socket;},delay:async()=>undefined});
+    try {
+      await expect(runtime.Run(['form-select',JSON.stringify({nodeIdentity:'doc:1',label:'政治面貌',key:'politicalStatus',value:'__host_test__',timeoutMs:500})]))
+        .rejects.toMatchObject({code:'BROWSER_OUTPUT_INVALID',statusUnknown:true});
+      const writes=socket.sent.filter(message=>message.method==='Runtime.evaluate' && String(message.params.expression).includes('__host_test__'));
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.params.awaitPromise).toBe(true);
+    } finally {await runtime.Close();}
   });
 
   it('accepts audited Runtime.RemoteObject fields with null prototypes but rejects inherited envelopes', () => {
@@ -586,6 +648,10 @@ describe('PersonalBrowserCdpRuntime', () => {
       await expect((runtime as any).GetTargets({})).rejects.toMatchObject({ code: 'BROWSER_OUTPUT_INVALID' });
     };
     await rejectsTarget({ ...target, unexpected: true });
+    await rejectsTarget({ ...target, pid: '0' });
+    await rejectsTarget({ ...target, pid: -1 });
+    (runtime as any).Send = async () => ({ targetInfos: [{ ...target, pid: 0 }] });
+    await expect((runtime as any).GetTargets({})).resolves.toMatchObject([target]);
     await rejectsTarget(Object.assign(Object.create({ inherited: true }), target));
     const inheritedRequired = { type: 'page', url: target.url } as Record<string, unknown>;
     Object.defineProperty(Object.prototype, 'targetId', { configurable: true, value: 'polluted-target' });

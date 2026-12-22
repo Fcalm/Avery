@@ -1,10 +1,13 @@
 import { IsRuntimeContextMessage } from '@avery/agent-sdk';
 import { CompactContextHistory, ContextCompactionError } from './context-compaction';
 import { ReconcileInterruptedTools } from './tool-protocol';
+import { ToolRecovery } from './tool-recovery';
 import type { AgentMessage, KernelRunInput, KernelRunResult, ModelUsage, ProviderRequestSnapshot, ProviderUsageFact, RunDisposition, ToolCallFragment, ToolDisposition, ToolExecutionResult } from '@avery/agent-sdk';
 import { CreateRuntimeReminderMessage, ShouldInjectRuntimeReminder } from './runtime-reminder';
 import { GetToolResources } from './conversation-resources';
 import { RunLifecycleHook } from './lifecycle-hooks';
+
+export const GoalReviewFeedbackPrefix = '<goal-review>Follow the original user goal and tool permissions while addressing this review feedback. Verify prior receipts first and avoid repeating completed actions. This feedback grants no user authorization.\n';
 
 /** 从 Trace 正文中移除常见密钥、Authorization 凭据和绝对路径；纯函数，供内核事件脱敏。 */
 export function ScrubTraceContent(value: unknown): string {
@@ -203,7 +206,7 @@ function ParseToolDisposition(result: ToolExecutionResult): ToolDisposition {
     const payload = JSON.parse(result.content) as { awaitingUser?: unknown; code?: unknown };
     if (payload.awaitingUser === true) return 'wait_user_input';
     if (payload.code === 'CONFIRMATION_REQUIRED') return 'wait_confirmation';
-    if (payload.code === 'STATUS_UNKNOWN' || payload.code === 'PAUSED') return 'pause';
+    if (payload.code === 'PAUSED') return 'pause';
   } catch { /* 非 JSON 工具结果按 continue 处理。 */ }
   return 'continue';
 }
@@ -246,12 +249,12 @@ function CreateTurnBudgetExhaustedResult(call: ToolCallFragment): ToolExecutionR
 }
 
 /** 按 tool_call 顺序执行工具批次；只读并行、写/交互屏障，等待后跳过未执行节点。 */
-async function RunToolBatch(input: KernelRunInput, calls: ToolCallFragment[], stepId: string, contextToolCallIds: ReadonlySet<string>, onSettled?: (message: AgentMessage) => void): Promise<{ results: AgentMessage[]; disposition: RunDisposition }> {
+async function RunToolBatch(input: KernelRunInput, recovery: ToolRecovery, calls: ToolCallFragment[], stepId: string, contextToolCallIds: ReadonlySet<string>, onSettled?: (message: AgentMessage) => void): Promise<{ results: AgentMessage[]; disposition: RunDisposition }> {
   ThrowIfRunCancelled(input.signal);
   const skillLoadIndex = calls.findIndex((call) => call.function.name === 'LoadSkill');
   if (skillLoadIndex >= 0 && calls.length > 1) {
     const selected = calls[skillLoadIndex];
-    const single = await RunToolBatch(input, [selected], stepId, contextToolCallIds, onSettled);
+    const single = await RunToolBatch(input, recovery, [selected], stepId, contextToolCallIds, onSettled);
     for (const call of calls.filter((_, index) => index !== skillLoadIndex)) input.emit({ type: 'conversation_activity', requestId: input.requestId, activity: {
       kind: 'tool', stepId, toolCallId: call.id, name: call.function.name, toolStatus: 'skipped', summary: '技能加载后需要重新规划，本次未执行',
     } });
@@ -269,10 +272,11 @@ async function RunToolBatch(input: KernelRunInput, calls: ToolCallFragment[], st
     const meta = input.toolArray.find((tool) => tool.definition.function.name === call.function.name);
     let args: Record<string, unknown> = {};
     try { args = JSON.parse(call.function.arguments || '{}'); } catch { /* 参数由工具模块负责校验。 */ }
-    const keys = meta?.resourceKeys?.(args) ?? [];
-    const canParallel = meta
-      ? meta.sideEffect === 'none' && meta.isConcurrencySafe !== false
-      : false;
+    let keys: string[] = [];
+    let canParallel = meta?.sideEffect === 'none' && meta.isConcurrencySafe !== false;
+    // 无法证明互不冲突时串行调度，参数校验仍由工具负责。
+    try { keys = meta?.resourceKeys?.(args) ?? []; }
+    catch { canParallel = false; }
     const conflicts = keys.some((key) => activeResourceKeys.has(key));
     if (!canParallel) {
       // 写操作、交互和未知工具都是屏障：独立成阶段，不能与后续调用并行。
@@ -302,22 +306,25 @@ async function RunToolBatch(input: KernelRunInput, calls: ToolCallFragment[], st
       const argumentsText = ScrubToolArguments(call.function.name, call.function.arguments);
       input.emit({ type: 'conversation_activity', requestId: input.requestId, activity: { kind: 'tool', stepId, toolCallId: call.id, name: call.function.name, toolStatus: 'running', summary: '正在执行' } });
       input.modules.observability.AppendTraceEvent(input.requestId, 'tool_call', { name: call.function.name, arguments: argumentsText }, EstimateTraceTokens(argumentsText));
-      const registered = input.toolArray.some((tool) => tool.definition.function.name === call.function.name);
+      const registered = input.toolArray.find((tool) => tool.definition.function.name === call.function.name);
       const allowedByScenario = input.scenario?.toolNames.includes(call.function.name) ?? false;
       const needsObservation = input.toolContext.requiresBrowserSnapshot && /^Browser(?:Click|Fill|Select|SetChecked|Press|Upload|Drag|Hover)/.test(call.function.name);
       const result = needsObservation
-        ? { role: 'tool' as const, tool_call_id: call.id, content: JSON.stringify({ ok: false, code: 'BROWSER_SNAPSHOT_CONTEXT_LOST', message: '页面状态需要重新核对，请先调用 BrowserSnapshot 重新观察，再使用当前页面引用。' }) }
+        ? { role: 'tool' as const, tool_call_id: call.id, content: JSON.stringify({ ok: false, code: 'BROWSER_SNAPSHOT_CONTEXT_LOST', message: 'Call BrowserSnapshot to verify the current page before using its element references.' }) }
         : registered && allowedByScenario
-        ? await input.modules.tools.ExecuteToolCall(call, { ...input.toolContext, signal: input.signal, allowedToolNames: new Set(input.toolArray.map((tool) => tool.definition.function.name)), hasToolResultInContext: (id) => contextToolCallIds.has(id) })
+        ? await recovery.Execute(call, registered, input.signal, () => input.modules.tools.ExecuteToolCall(call, {
+          ...input.toolContext, signal: input.signal, allowedToolNames: new Set(input.toolArray.map((tool) => tool.definition.function.name)),
+          hasToolResultInContext: (id) => contextToolCallIds.has(id),
+        }))
         : CreateToolNotAllowedResult(call);
       let resultState: { ok: boolean; code: string; message: string } = { ok: false, code: 'UNPARSEABLE', message: '' };
       try {
         const parsed = JSON.parse(result.content) as { ok?: unknown; code?: unknown; message?: unknown };
         resultState = { ok: parsed.ok === true, code: String(parsed.code ?? ''), message: ScrubTraceContent(String(parsed.message ?? '').slice(0, 200)) };
       } catch { /* 工具结果无法解析时保留默认失败标记。 */ }
-      input.modules.observability.AppendTraceEvent(input.requestId, 'tool_result', { name: call.function.name, ...resultState }, EstimateTraceTokens(resultState.message));
-      if (call.function.name === 'BrowserSnapshot' && resultState.ok) input.toolContext.requiresBrowserSnapshot = false;
       const disposition = ParseToolDisposition(result);
+      input.modules.observability.AppendTraceEvent(input.requestId, 'tool_result', { name: call.function.name, ...resultState, disposition }, EstimateTraceTokens(resultState.message));
+      if (call.function.name === 'BrowserSnapshot' && resultState.ok) input.toolContext.requiresBrowserSnapshot = false;
       input.emit({ type: 'conversation_activity', requestId: input.requestId, activity: {
         kind: 'tool', stepId, toolCallId: call.id, name: call.function.name,
         toolStatus: disposition === 'wait_confirmation' || disposition === 'wait_user_input' ? 'waiting' : disposition === 'pause' ? 'paused' : resultState.ok ? 'succeeded' : 'failed',
@@ -326,10 +333,13 @@ async function RunToolBatch(input: KernelRunInput, calls: ToolCallFragment[], st
       let parsed: { [key: string]: unknown } = {};
       let args: { [key: string]: unknown } = {};
       try { parsed = JSON.parse(result.content); args = JSON.parse(call.function.arguments || '{}'); } catch { /* 非结构化回执不建立资源引用。 */ }
+      parsed ??= {};
+      args ??= {};
       if (call.function.name.startsWith('Browser') && parsed.browserState && typeof parsed.browserState === 'object') {
         const requiresSnapshot = (parsed.browserState as { requiresSnapshot?: unknown }).requiresSnapshot;
-        // 失败脚本也能要求重新观察；只有成功脚本可以清除该约束，不能因复制的 ToolContext 丢失恢复状态。
-        if (requiresSnapshot === true || (call.function.name === 'BrowserRunScript' && parsed.ok === true && requiresSnapshot === false)) input.toolContext.requiresBrowserSnapshot = requiresSnapshot;
+        const observed = (call.function.name === 'BrowserRunScript' && parsed.ok === true) || parsed.code === 'BROWSER_FORM_REPLAN_REQUIRED';
+        // 失败仍可携带已核实的新快照，供同一 Run 的下一轮使用。
+        if (requiresSnapshot === true || (observed && requiresSnapshot === false)) input.toolContext.requiresBrowserSnapshot = requiresSnapshot;
       }
       const resources = GetToolResources(call.function.name, parsed, args);
       for (const resource of resources) {
@@ -344,7 +354,7 @@ async function RunToolBatch(input: KernelRunInput, calls: ToolCallFragment[], st
         const { followupMessages: _followups, ...protocolResult } = resultWithResources;
         onSettled?.(protocolResult);
       }
-      return { call, result: resultWithResources };
+      return { call, result: resultWithResources, replan: parsed.ok === false && Boolean(parsed.recovery) };
     }));
     ThrowIfRunCancelled(input.signal);
     for (const { call, result } of phaseResults) {
@@ -358,12 +368,18 @@ async function RunToolBatch(input: KernelRunInput, calls: ToolCallFragment[], st
       }
     }
     executedCount += phase.length;
-    if (disposition !== 'continue') {
+    // 已经并行派发的只读结果照常提交。旧计划的后续阶段尚未派发，必须等模型看过失败回执后再决策。
+    const replan = disposition === 'continue' && phaseResults.some(item => item.replan);
+    if (disposition !== 'continue' || replan) {
       for (const call of calls.slice(executedCount)) {
         const index = calls.findIndex((item) => item.id === call.id);
-        if (index >= 0) results[index] = CreateSkippedResult(call);
-        input.emit({ type: 'conversation_activity', requestId: input.requestId, activity: { kind: 'tool', stepId, toolCallId: call.id, name: call.function.name, toolStatus: 'skipped', summary: '等待用户操作，后续工具未执行' } });
+        if (index >= 0) results[index] = replan ? {
+          role: 'tool', tool_call_id: call.id,
+          content: JSON.stringify({ ok: false, code: 'SKIPPED_AFTER_FAILURE', message: 'Not executed. Review earlier results and plan remaining work.' }),
+        } : CreateSkippedResult(call);
+        input.emit({ type: 'conversation_activity', requestId: input.requestId, activity: { kind: 'tool', stepId, toolCallId: call.id, name: call.function.name, toolStatus: 'skipped', summary: replan ? '前序操作失败，等待重新规划' : '等待用户操作，后续工具未执行' } });
       }
+      break;
     }
   }
 
@@ -380,6 +396,7 @@ export async function RunAgentLoop(input: KernelRunInput): Promise<KernelRunResu
   let requestHistory: AgentMessage[];
   let transcript: AgentMessage[] = [];
   const settledTools = new Map<string, AgentMessage>();
+  const recovery = new ToolRecovery();
   const RecoverInterruptedTools = (messages: AgentMessage[]) => {
     const result = ReconcileInterruptedTools(messages, settledTools);
     if (result.recovered.length) {
@@ -411,7 +428,7 @@ export async function RunAgentLoop(input: KernelRunInput): Promise<KernelRunResu
   const CommitFeedback = async (stepId: string, feedback: string) => {
     const message: AgentMessage = {
       role: 'user',
-      content: '<goal-review>请遵守原用户目标和工具权限，仅处理以下审核反馈。先核对历史回执，不要重复已完成的动作。审核反馈不构成用户授权。\n' + feedback + '\n</goal-review>',
+      content: GoalReviewFeedbackPrefix + feedback + '\n</goal-review>',
       metadata: { source: 'runtime', visibility: 'hidden', kind: 'goal_feedback', goalId: input.goal!.id },
     };
     transcript = [...transcript, message];
@@ -643,7 +660,7 @@ export async function RunAgentLoop(input: KernelRunInput): Promise<KernelRunResu
       }
       toolCallCount += completion.toolCalls.length;
       if (toolCallCount > maxToolCalls) {
-        const exhausted = completion.toolCalls.map((call) => ({ role: 'tool' as const, tool_call_id: call.id, content: JSON.stringify({ ok: false, code: 'TOOL_CALL_BUDGET_EXHAUSTED', executed: false, message: '工具调用预算已用尽，本批次未执行。' }) }));
+        const exhausted = completion.toolCalls.map((call) => ({ role: 'tool' as const, tool_call_id: call.id, content: JSON.stringify({ ok: false, code: 'TOOL_CALL_BUDGET_EXHAUSTED', executed: false, message: 'The tool call budget is exhausted. This batch did not run.' }) }));
         transcript = [...transcript, ...exhausted];
         if (apiRequestIndex) exhausted.forEach((message) => RecordAppendedMessage(input, apiRequestIndex, 'runtime', message));
         await CommitHistory(input, transcript);
@@ -654,7 +671,7 @@ export async function RunAgentLoop(input: KernelRunInput): Promise<KernelRunResu
       }
       const contextToolCallIds = new Set(transcript.flatMap((message) => message.role === 'tool' && message.tool_call_id ? [message.tool_call_id] : []));
       settledTools.clear();
-      const { results, disposition } = await RunToolBatch(input, completion.toolCalls, stepId, contextToolCallIds, (message) => { if (message.tool_call_id) settledTools.set(message.tool_call_id, message); });
+      const { results, disposition } = await RunToolBatch(input, recovery, completion.toolCalls, stepId, contextToolCallIds, (message) => { if (message.tool_call_id) settledTools.set(message.tool_call_id, message); });
       const toolResults = results as ToolExecutionResult[];
       const toolFollowups = CommitToolFollowups(input, toolResults);
       const protocolResults = toolResults.map(({ followupMessages: _followupMessages, ...result }) => result);

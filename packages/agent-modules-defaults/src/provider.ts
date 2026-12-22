@@ -676,7 +676,7 @@ export function CreateProviderModule(ports: AgentDefaultPorts, transportPolicy: 
       if (requestModel !== model) throw new Error(`The requested model is not available for ${selected.provider}.`);
       // 历史仅作带来源的数据，不重放旧工具协议或隐藏推理；原始 compact 命令不属于该历史。
       const providerMessages = [{ role: 'system', content: SummaryPrompt }, { role: 'user', content: JSON.stringify({
-        compressionInstructions: options.compressionInstructions ?? '围绕当前目标、未完成事项和后续工作保留重点，简化重复过程。',
+        compressionInstructions: options.compressionInstructions ?? 'Preserve the current goal, unfinished work, and next steps. Condense repeated activity.',
         protectedState: options.protectedState,
         history: messages.map((message) => ({ role: message.role, content: message.content, toolCalls: message.tool_calls, toolCallId: message.tool_call_id, source: message.metadata?.kind })),
         recentContext: options.recentContext?.map((message) => ({ role: message.role, content: message.content })),

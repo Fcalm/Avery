@@ -9,7 +9,7 @@ export async function EgoBrowserBootstrap(config: {
   closeTabs?: boolean;
   recoverable?: boolean;
   resume?: { id: number; targetId?: string; ownedTargetIds?: string[] };
-  userApproved?: boolean;
+  reclaimWorkspace?: boolean;
 }): Promise<void> {
   const { connect } = await import('node:net');
   const { createInterface } = await import('node:readline');
@@ -147,8 +147,8 @@ export async function EgoBrowserBootstrap(config: {
       const existing = await findSpace();
       if (existing?.name !== config.name) throw Object.assign(new Error('The original Avery workspace is no longer available.'), { code: 'EGO_TASK_SPACE_NOT_FOUND' });
       if (existing.ownership !== 'agent') {
-        if (!config.userApproved || !['agentDelegatedToUser', 'user'].includes(existing.ownership ?? '')) {
-          throw Object.assign(new Error('The original workspace needs user confirmation before Avery can resume it.'), { code: 'EGO_USER_IN_CONTROL' });
+        if (!config.reclaimWorkspace || !['agentDelegatedToUser', 'user'].includes(existing.ownership ?? '')) {
+          throw Object.assign(new Error('The original workspace is under user control. Use BrowserWorkspace resume to continue.'), { code: 'EGO_USER_IN_CONTROL' });
         }
         if (existing.ownership === 'agentDelegatedToUser') {
           await select(false);

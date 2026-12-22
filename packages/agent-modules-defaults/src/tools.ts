@@ -312,8 +312,28 @@ function BuildRegistry(): RegisteredAgentTool[] {
   registry.push(
     {
       isConcurrencySafe: false, resourceKeys: () => ['browser:avery-default'],
-      definition: CreateDefinition('BrowserRunScript', 'Execute a bounded JavaScript browser script in Work. Prefer it for already-planned sequential actions, then observe once. Use await page.fill(ref,text), page.press(key), page.click(ref), page.select(ref,value), page.setChecked(ref,bool), page.uploadFile(ref,fileId), page.navigate(url), page.snapshot(options?), page.screenshot(), page.readPage(), page.fillForm(options), page.validateForm(), page.wait({kind,value}), page.switchTab(tabId), page.goBack(). Pass pageRevision from the latest observation or start with page.snapshot(). Supports const/let, arrays, objects, if, for/of and numeric for loops, console.log and return. No Node, imports, functions, eval, DOM, fetch or CDP. Max 30 operations; stop on any failure or required confirmation. Snapshot results are included automatically; print only other needed values. Never replay completed steps. Example: await page.fill("@e1","name"); await page.press("Enter"); await page.fill("@e2","email"); await page.press("Enter"); await page.snapshot();', {
-        type: 'object', properties: { script: { type: 'string', minLength: 1, maxLength: 16000 }, pageRevision: { type: 'integer', minimum: 0 } }, required: ['script'], additionalProperties: false,
+      definition: CreateDefinition('BrowserRunScript', 'Combine restricted browser operations in sequence. Prefer it for two or more known steps that require no intermediate model decision.', {
+        type: 'object',
+        properties: {
+          steps: {
+            type: 'array', minItems: 1, maxItems: 30,
+            description: 'Ordered browser steps. Add snapshot explicitly to observe the page. Stops at the first failure or confirmation.',
+            items: {
+              type: 'object', required: ['action'], additionalProperties: false,
+              properties: {
+                action: { type: 'string', enum: Object.keys(BrowserScriptMethods) },
+                args: {
+                  type: 'array', maxItems: 3, items: { anyOf: [{ type: 'string' }, { type: 'boolean' }, { type: 'object' }] },
+                  description: 'Positional arguments. navigate(url), snapshot(options?), screenshot(), readPage(), fill(ref,text), click(ref), press(key), select(ref,value), setChecked(ref,bool), uploadFile(ref,fileId,options?), fillForm(options), validateForm(), wait(options), switchTab(tabId), goBack().',
+                },
+              },
+            },
+          },
+          script: { type: 'string', minLength: 1, maxLength: 16000, description: 'Alternative to steps, with up to 30 awaited page.<action>(...) calls using the same arguments. Supports variables, if, bounded for loops, console.log and return. Only these calls are available.' },
+          pageRevision: { type: 'integer', minimum: 1, description: 'Current BrowserSnapshot revision for initial refs. Omit when the first step takes a snapshot.' },
+        },
+        oneOf: [{ required: ['steps'] }, { required: ['script'] }],
+        additionalProperties: false,
       }),
       timeoutMs: 120_000, sideEffect: 'external_action', risk: 'high', confirmation: 'scenario_policy', idempotency: 'required',
     },
@@ -586,7 +606,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
   const writeTools = new Set(
     registry.filter((tool) => tool.sideEffect === 'local_write' || tool.sideEffect === 'external_action').map((tool) => tool.definition.function.name),
   );
-  const executedToolCalls = new Map<string, Record<string, unknown>>();
+  const executedToolCalls = new Map<string, ToolExecutionResult>();
   const scriptCalls = new Map<string, Promise<ToolExecutionResult>>();
   let toolValidators: Map<string, (value: unknown) => boolean> | null = null;
 
@@ -736,10 +756,8 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
 
   /** 记录写工具的首次结果，供同 tool_call 幂等重放；缓存键含会话标识，防止跨会话重放写结果；限制缓存规模。 */
   function CacheToolResult(sessionId: string, callId: string, result: ToolExecutionResult) {
-    let payload: Record<string, unknown> | null = null;
-    try { payload = JSON.parse(result.content); } catch { return; }
-    if (!payload) return;
-    executedToolCalls.set(`${sessionId}:${callId}`, payload);
+    // 同一调用重放回执时必须保留确认、暂停及幂等凭据。
+    executedToolCalls.set(`${sessionId}:${callId}`, result);
     if (executedToolCalls.size > 200) {
       const oldestKey = executedToolCalls.keys().next().value as string | undefined;
       if (oldestKey !== undefined) executedToolCalls.delete(oldestKey);
@@ -1011,15 +1029,17 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
     }
     try {
       const result = await browser.ManageWorkspace(args.action as Parameters<NonNullable<typeof browser.ManageWorkspace>>[0], { signal: context.signal, deadline: context.deadline });
-      if (result.needsConfirmation) {
-        return AskUserQuestion(context, callId, { questions: [{
-          id: 'browser-workspace-resume',
-          question: args.action === 'handoff'
-            ? String(args.instruction || '请在原浏览器工作区完成需要手动处理的步骤，处理完后选择继续。')
-            : '是否将原浏览器工作区交回 Avery 并继续？',
-          options: ['继续操作', '暂时保留'],
-        }] });
+      if (args.action === 'handoff' && result.state === 'delegated') {
+        const instruction = typeof args.instruction === 'string' ? args.instruction.trim() : '';
+        const summary = [instruction || '工作区已交给你操作。', '如需 Avery 继续处理，完成后发送“继续任务”。'].join(' ');
+        context.emit({ type: 'browser_user_action', requestId: context.requestId, sessionId: context.sessionId,
+          browserAction: { toolName: 'BrowserWorkspace', summary, status: 'user_action_required' },
+        });
+        return CreateToolResult(callId, { ok: true, ...result, message: summary }, { disposition: 'wait_user_input' });
       }
+      if (args.action === 'resume') return CreateToolResult(callId, {
+        ok: true, ...result, browserState: { requiresSnapshot: true }, message: 'Workspace resumed. Take a fresh BrowserSnapshot before continuing.',
+      });
       return CreateToolResult(callId, { ok: true, ...result });
     } catch (error) {
       const value = error as { code?: string; message?: string };
@@ -1298,6 +1318,38 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
     return CreateToolResult(callId, { ok: true, content: result.content, truncated: result.truncated, finalUrl: result.finalUrl, fetchedAt: result.fetchedAt });
   }
 
+  function BrowserRetryTrace(context: ToolContext, name: BrowserToolName) {
+    return (code: string) => ports.observabilityStore?.AppendTraceEvent?.(context.requestId, 'browser_recovery', { name, code, action: 'retry_read' });
+  }
+
+  /** 可读回的普通字段失败只观察原任务文档；读取失败时仍由调用方沿用结果未知。 */
+  async function ObserveAfterFormWrite(context: ToolContext, callId: string, proposal: BrowserActionProposal, taskId: string | undefined, failure: unknown) {
+    const browser = context.ports.browser;
+    const data = failure as { code?: string; documentId?: string } | null;
+    if (!browser || !taskId || !proposal.url || !data?.documentId || !data.code
+      || ['CANCELLED', 'BROWSER_SITE_RISK_DETECTED', 'BROWSER_SITE_VISIBLE_REQUIRED'].includes(data.code)
+      || !FormWriteTools.has(proposal.toolName) || proposal.risk === 'high' || proposal.forceConfirmation
+      || !context.allowedToolNames?.has('BrowserSnapshot') || browser.GetBrowserTaskId?.() !== taskId || context.signal?.aborted) return;
+    const deadline = Math.min(context.deadline ?? Infinity, Date.now() + 5_000);
+    if (deadline <= Date.now() || context.consumeBrowserScriptStep?.() === false) return;
+    try {
+      const attempt = BrowserAttempt(browser, context, 'BrowserSnapshot', BrowserRetryTrace(context, 'BrowserSnapshot'), deadline);
+      const observation = await attempt.Prepare({});
+      if (observation.url !== proposal.url || browser.GetBrowserTaskId?.() !== taskId) return;
+      const outcome = await attempt.Execute(observation);
+      const snapshot = outcome.data as { documentId?: string; currentUrl?: string; url?: string } | null;
+      if (outcome.status !== 'succeeded' || context.signal?.aborted || browser.GetBrowserTaskId?.() !== taskId
+        || snapshot?.documentId !== data.documentId || (snapshot.currentUrl ?? snapshot.url) !== proposal.url
+        || BrowserSnapshotNeedsUser(snapshot)) return;
+      const result = browserSnapshots.Present(browser, context, context.browserSnapshotResultId ?? callId, snapshot, true);
+      ports.observabilityStore?.AppendTraceEvent?.(context.requestId, 'browser_recovery', { name: proposal.toolName, code: data.code, observed: true });
+      return result;
+    } catch {
+      // 仅观察失败，已知的原始写入结果及逐字段回执仍返回给调用方。
+      return undefined;
+    }
+  }
+
   /** 浏览器动作只接受注册的窄端口；确认时冻结提案，执行成功后逐动作写 Tool Ledger 与 receipt。 */
   async function ExecuteBrowserTool(context: ToolContext, callId: string, toolName: BrowserToolName, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const browser = context.ports.browser;
@@ -1366,8 +1418,9 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       };
     }
     let proposal: BrowserActionProposal;
+    const attempt = BrowserAttempt(browser, context, toolName, BrowserRetryTrace(context, toolName));
     try {
-      proposal = await browser.Prepare({ toolName, arguments: prepareArguments });
+      proposal = await attempt.Prepare(prepareArguments);
     } catch (error) {
       return BrowserFailure(error, 'BROWSER_VALIDATION_ERROR', 'Browser action validation failed.');
     }
@@ -1418,21 +1471,59 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
     if (hasExternalEffect) {
       const previous = await GetLedger(context).FindByIdempotencyKey(idempotencyKey);
       if (previous?.status === 'succeeded' && previous.receipt) return CreateToolResult(callId, { ok: true, replayed: true, receipt: previous.receipt }, { receipt: previous.receipt });
-      if (context.idempotencyScope && (previous?.status === 'started' || previous?.status === 'status_unknown')) {
+      if (previous?.status === 'failed' && previous.errorCode === 'BROWSER_FORM_REPLAN_REQUIRED') {
+        return CreateToolResult(callId, { ok: false, code: 'BROWSER_FORM_REPLAN_REQUIRED', browserState: { requiresSnapshot: true },
+          message: 'The previous proposal stopped. Observe the page and create a fresh plan. It was not replayed.',
+          recovery: { action: 'observe_then_replan', replayAllowed: false } });
+      }
+      if (previous?.status === 'started' || previous?.status === 'status_unknown') {
         return CreateToolResult(callId, { ok: false, code: 'STATUS_UNKNOWN', message: 'Verify the previous action outcome before continuing. The action was not replayed.' }, { disposition: 'pause' });
       }
       ledgerEntry = await StartLedger(context, toolName, args, idempotencyKey);
     }
+    const browserTaskIdBeforeExecution = browser.GetBrowserTaskId?.();
     try {
-      const outcome = await browser.Execute({ proposal, signal: context.signal, deadline: context.deadline });
+      const outcome = await attempt.Execute(proposal);
       if (outcome.status === 'status_unknown') {
-        if (ledgerEntry) await FinishLedger(context, ledgerEntry, 'status_unknown', { errorCode: 'BROWSER_STATUS_UNKNOWN' });
+        const cause = (outcome.data as { code?: string } | null)?.code;
+        if (!hasExternalEffect && !context.signal?.aborted) {
+          if (cause && ['BROWSER_SITE_RISK_DETECTED', 'BROWSER_EXTENSION_DISCONNECTED', 'BROWSER_SITE_VISIBLE_REQUIRED'].includes(cause)) {
+            return BrowserFailure({ code: cause }, cause, 'User action is required before continuing.');
+          }
+          // 导航回执丢失时原页面可能已经变化，旧引用不得继续使用。
+          return CreateToolResult(callId, { ok: false, code: 'BROWSER_OBSERVATION_REQUIRED', data: outcome.data,
+            message: 'Observe the current task page with BrowserSnapshot before replanning. Do not replay the old batch.',
+            browserState: { requiresSnapshot: true }, recovery: { action: 'observe_then_replan', replayAllowed: false },
+          });
+        }
+        const snapshot = await ObserveAfterFormWrite(context, callId, proposal, browserTaskIdBeforeExecution, outcome.data);
+        if (snapshot) {
+          // 同文档已重新观察，旧计划按失败封存。遗留 status_unknown 会让目标无法继续，亦不能把回读当作写入成功。
+          if (ledgerEntry) await FinishLedger(context, ledgerEntry, 'failed', { errorCode: 'BROWSER_FORM_REPLAN_REQUIRED' });
+          return CreateToolResult(callId, { ok: false, code: 'BROWSER_FORM_REPLAN_REQUIRED', data: outcome.data,
+            effect: 'possible',
+            message: 'The form action stopped. The current task document has been observed again. Reconcile the affected fields and plan only remaining work.',
+            browserState: { requiresSnapshot: false }, recovery: { action: 'observe_then_replan', replayAllowed: false, observation: snapshot },
+          });
+        }
+        if (ledgerEntry) await FinishLedger(context, ledgerEntry, 'status_unknown', { errorCode: cause ?? 'BROWSER_STATUS_UNKNOWN' });
+        ports.observabilityStore?.AppendTraceEvent?.(context.requestId, 'browser_recovery', {
+          name: toolName, code: cause, observed: false, action: 'verify', risk: proposal.risk,
+        });
+        // 普通字段缺失文档证据时只允许继续读。内核冻结写入，脚本不能通过更换调用 ID 绕过。
+        if (FormWriteTools.has(toolName) && proposal.risk !== 'high' && !proposal.forceConfirmation && !context.signal?.aborted
+          && !context.unattended && !(outcome.data as { documentId?: string } | null)?.documentId
+          && IsTransientBrowserError(cause) && context.allowedToolNames?.has('BrowserSnapshot')) {
+          return CreateToolResult(callId, { ok: false, code: 'STATUS_UNKNOWN', data: outcome.data, retryable: false,
+            browserState: { requiresSnapshot: true }, recovery: { action: 'verify', replayAllowed: false },
+            message: 'The field may have changed. Only independent reads are safe. Use BrowserSnapshot or BrowserValidateForm to report progress and ask for verification.',
+          }, { disposition: 'continue' });
+        }
         return CreateToolResult(callId, { ok: false, code: 'STATUS_UNKNOWN', data: outcome.data, message: 'The browser action outcome is unknown. Do not retry without user verification.' }, { disposition: 'pause' });
       }
       if (toolName === 'BrowserSnapshot') {
         // 风险检查覆盖完整底层快照，不能因输入值或字段上下文较长而漏掉后部的登录/验证码控件。
-        const snapshotText = JSON.stringify(outcome.data);
-        if (/captcha|recaptcha|hcaptcha|turnstile|verification code|验证码|人机验证|"type"\s*:\s*"password"/i.test(snapshotText)) {
+        if (BrowserSnapshotNeedsUser(outcome.data)) {
           context.emit({
             type: 'browser_user_action',
             requestId: context.requestId,
@@ -1482,6 +1573,11 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       return CreateToolResult(callId, { ok: true, data: modelData, ...(receipt ? { receipt } : {}) }, receipt ? { receipt } : undefined);
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'BROWSER_COMMAND_FAILED';
+      if (ledgerEntry && (error as { statusUnknown?: boolean } | null)?.statusUnknown === true) {
+        await FinishLedger(context, ledgerEntry, 'status_unknown', { errorCode: code });
+        return CreateToolResult(callId, { ok: false, code: 'STATUS_UNKNOWN', retryable: false,
+          message: 'Browser write could not be verified. Do not repeat it.' }, { disposition: 'pause' });
+      }
       const fillObservationRequired = toolName === 'BrowserFill' && ['BROWSER_FILL_VALUE_MISMATCH', 'BROWSER_SELECT_REQUIRED'].includes(code);
       if (fillObservationRequired && proposal.risk !== 'high' && !proposal.forceConfirmation) {
         if (ledgerEntry) await FinishLedger(context, ledgerEntry, 'failed', { errorCode: code });
@@ -1499,7 +1595,12 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       }
       if (ledgerEntry) await FinishLedger(context, ledgerEntry, code === 'CANCELLED' ? 'status_unknown' : 'failed', { errorCode: code });
       if (code === 'CANCELLED' && toolName !== 'BrowserScreenshot') return CreateToolResult(callId, { ok: false, code, message: error instanceof Error ? error.message : 'Browser action failed.' }, { disposition: 'pause' });
-      return BrowserFailure(error, 'BROWSER_COMMAND_FAILED', 'Browser action failed.');
+      const failure = BrowserFailure(error, 'BROWSER_COMMAND_FAILED', 'Browser action failed.');
+      if (!failure.disposition && (NavigationTools.has(toolName) || code === 'BROWSER_STALE_PAGE_REF')) {
+        return CreateToolResult(callId, { ...JSON.parse(failure.content), browserState: { requiresSnapshot: true },
+          recovery: { action: 'observe_then_replan', replayAllowed: false } });
+      }
+      return failure;
     }
   }
 
@@ -1515,6 +1616,14 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
     const remainingMs = Math.max(0, deadline - Date.now());
     const executionController = new AbortController();
     const startedLedgerIds = new Set<string>();
+    // 工具抛错前可能已启动事务。统一封存未结算记录，禁止降级成可重试的参数错误。
+    const unresolvedWrite = async (code: string) => {
+      await Promise.allSettled([...startedLedgerIds].map(async ledgerId =>
+        context.ledger?.Finish(ledgerId, 'status_unknown', { errorCode: code, finishedAt: Date.now() })));
+      return CreateToolResult(callId, { ok: false, code: 'STATUS_UNKNOWN', retryable: false, cause: code,
+        message: 'A write was dispatched but its outcome is unknown. Verify the result before proceeding. Do not repeat it.',
+      }, { disposition: 'pause' });
+    };
     let acceptsToolEvents = true;
     const abortFromRun = () => executionController.abort(context.signal?.reason);
     if (context.signal?.aborted) abortFromRun();
@@ -1554,9 +1663,10 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       }
       catch (error) {
         if (screenshotTimedOut()) return screenshotTimeoutResult();
-        const value = error as { code?: string; message?: string };
+        if (startedLedgerIds.size) return unresolvedWrite('TOOL_EXECUTION_FAILED');
+        const value = (error ?? {}) as { code?: string; message?: string };
         if (toolName === 'BrowserScreenshot') return CreateToolResult(callId, { ok: false, code: value.code ?? 'BROWSER_COMMAND_FAILED', message: value.message ?? 'Screenshot failed to settle.' });
-        return CreateToolResult(callId, { ok: false, code: value.code ?? (toolName === 'BrowserRunScript' ? 'BROWSER_SCRIPT_FAILED' : 'JOB_COLLECTION_FAILED'), message: value.message ?? 'Tool failed to settle.' }, { disposition: 'pause' });
+        return CreateToolResult(callId, { ok: false, code: value.code ?? (toolName === 'BrowserRunScript' ? 'BROWSER_SCRIPT_FAILED' : 'JOB_COLLECTION_FAILED'), message: value.message ?? 'Tool failed to settle.' });
       }
       finally { clearTimeout(timer); context.signal?.removeEventListener('abort', abortFromRun); }
     }
@@ -1567,8 +1677,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
           acceptsToolEvents = false;
           executionController.abort(new Error('Tool execution timed out.'));
           if (isWrite && startedLedgerIds.size > 0) {
-            await Promise.allSettled([...startedLedgerIds].map((ledgerId) => context.ledger?.Finish(ledgerId, 'status_unknown', { errorCode: 'TIMEOUT', finishedAt: Date.now() })));
-            resolveTimeout(CreateToolResult(callId, { ok: false, code: 'STATUS_UNKNOWN', message: 'Tool execution timed out; the write outcome is unknown and will not be retried without reconciliation.', retryable: false }, { disposition: 'pause' }));
+            resolveTimeout(await unresolvedWrite('TIMEOUT'));
           } else {
             resolveTimeout(CreateToolResult(callId, { ok: false, code: 'TIMEOUT', message: 'Tool execution timed out.' }));
           }
@@ -1579,8 +1688,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
         clearTimeout(timer);
         executionController.abort(context.signal?.reason);
         if (isWrite && startedLedgerIds.size > 0) {
-          await Promise.allSettled([...startedLedgerIds].map((ledgerId) => context.ledger?.Finish(ledgerId, 'status_unknown', { errorCode: 'CANCELLED', finishedAt: Date.now() })));
-          resolve(CreateToolResult(callId, { ok: false, code: 'STATUS_UNKNOWN', message: 'Tool execution was cancelled after the write started; the outcome is unknown and must be verified before retrying.', retryable: false }, { disposition: 'pause' }));
+          resolve(await unresolvedWrite('CANCELLED'));
           return;
         }
         resolve(CreateToolResult(callId, { ok: false, code: 'CANCELLED', message: 'Tool execution was cancelled.' }));
@@ -1596,6 +1704,10 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
         clearTimeout(timer);
         context.signal?.removeEventListener('abort', abort);
         context.signal?.removeEventListener('abort', abortFromRun);
+        if (startedLedgerIds.size) {
+          resolve(unresolvedWrite('TOOL_EXECUTION_FAILED'));
+          return;
+        }
         const message = error instanceof Error ? error.message : 'Tool validation failed.';
         const isAuthorization = /outside|unavailable|not authorized|not accessible/i.test(message);
         const code = isAuthorization ? 'RESOURCE_NOT_AUTHORIZED' : 'VALIDATION_ERROR';
@@ -1610,7 +1722,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
     version: '0.1.0',
     sdkVersion: AgentSdkContractVersion,
     slot: 'tools',
-    capabilities: [`tools:default:${registry.filter((tool) => tool.allowedScenarios?.includes('default')).length}`, `tools:application:${registry.filter((tool) => tool.allowedScenarios?.includes('application')).length}`, 'browser:atomic', 'browser:script', 'browser:vision-screenshot', 'browser:fill-batch', 'skills:progressive', 'cron:scheduled', 'applications:tracking', 'jobs:collection', 'jobs:library', 'boss:contact-batch'],
+    capabilities: [`tools:default:${registry.filter((tool) => tool.allowedScenarios?.includes('default')).length}`, `tools:application:${registry.filter((tool) => tool.allowedScenarios?.includes('application')).length}`, 'browser:atomic', 'browser:script', 'browser:vision-screenshot', 'browser:fill-batch', 'skills:progressive', 'cron:scheduled', 'applications:tracking', 'jobs:collection', 'jobs:library', 'jobs:candidates', 'boss:contact-batch'],
     /** 返回设计文档 MVP 白名单工具；旧名仅兼容旧快照，不再向新模型暴露。 */
     GetToolDefinitions(scenarioId = 'default', runtime) {
       return registry.filter((tool) => tool.allowedScenarios?.includes(scenarioId)
@@ -1664,6 +1776,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
         const flight = ExecuteWithTimeout(context, call.id, toolName, args, async (executionContext) => {
           const { ExecuteBrowserScript } = await import('./browser-script-tool.js');
           return ExecuteBrowserScript({ context: executionContext, callId: call.id, args,
+            validateStep: (name, childArgs) => EnsureToolValidators().get(name)?.(childArgs) === true,
             execute: (child, childContext) => toolModule.ExecuteToolCall(child, childContext),
             trace: (payload) => ports.observabilityStore?.AppendTraceEvent?.(context.requestId, 'browser_script_step', payload),
           });
@@ -1674,7 +1787,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       }
       if (writeTools.has(toolName)) {
         const cached = executedToolCalls.get(`${context.sessionId}:${call.id}`);
-        if (cached) return CreateToolResult(call.id, cached);
+        if (cached) return cached;
       }
       const execution = async (executionContext: ToolContext) => {
         const resourceFailure = await ValidateRequiredResources(toolMeta, executionContext, call.id);

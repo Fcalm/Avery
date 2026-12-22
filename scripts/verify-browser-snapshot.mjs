@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PersonalBrowserCdpRuntime } from '../apps/backend/dist/electron/backend/personal-browser-cdp-runtime.js';
+import { PersonalBrowserCdpRuntime } from '../apps/backend/dist/modules/browser/adapters/personal-browser-cdp-runtime.js';
 
 // P0 固定场景只使用独立 Chrome 数据目录，不读取用户页面和登录状态。
 const output = resolve('output/snapshot-eval/p0', new Date().toISOString().replaceAll(':', '-'));

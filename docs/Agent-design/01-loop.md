@@ -295,6 +295,20 @@ interface PendingConfirmation {
 
 ## 11. 恢复策略
 
+### 单次工具故障
+
+工具抛出的异常曾经穿过并行调度，导致同一 Run 内已经完成的读取和备用方案都无法继续。现在由 `ToolRecovery` 隔离工具执行，保留已派发的并行结果，给未派发的后续步骤补齐 `SKIPPED_AFTER_FAILURE`。模型在下一次请求中读取这些结果。取消信号、确认、用户接管、历史保存失败和模型请求错误仍走各自的生命周期。
+
+同一 Run 按工具名、参数和错误码统计失败。第一次交还模型重新规划，第二次提示更换策略，第三次要求跳过，此后相同目标在执行前返回 `TOOL_RECOVERY_EXHAUSTED`。参数对象的键顺序不影响比较，字段、页面版本或目标变化可重新评估。总轮次和工具预算依然生效。
+
+写入结果不确定时禁止重放。缺少文档证据的普通字段传输故障可继续只读核对，期间禁止再次写入、切换窗口或导航。提交、授权、附件等高风险操作结果未知时保留暂停。工具是否等待由结构化 `disposition` 指示，业务错误码 `STATUS_UNKNOWN` 本身不终止推理。
+
+验收运行 `npm run test:vitest -- tests/unit/agent/runtime-recovery.test.ts tests/unit/backend/agent-host-browser-failures.test.ts tests/unit/agent/browser-script.test.ts`。固定抛错工具须返回失败回执，宿主的固定超时读取须在同一请求切换到快照并发出完成事件。写入不明确时验证原动作只派发一次。
+
+已安装 ego lite 时，先执行 `npm run build`，再执行 `node scripts/agent-runtime-recovery-smoke.mjs`。脚本启动隔离的 Avery 宿主和本机页面，使用固定模型响应，将 BrowserReadPage 设为必定超时。只有原请求拿到 BrowserSnapshot 读取的页面标记、唯一终态为 completed、宿主空闲且清理完成后才输出 verified。
+
+### 重启恢复
+
 启动时扫描非终态 Run：
 
 - `waiting_*`：恢复问题卡或确认卡，不自动调用模型。

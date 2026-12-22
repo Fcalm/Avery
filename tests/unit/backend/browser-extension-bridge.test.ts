@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BrowserExtensionBridge, BrowserExtensionProtocolRevision } from '../../../apps/backend/src/electron/backend/browser-extension-bridge';
-import { CreatePersonalBrowserExtensionRuntime } from '../../../apps/backend/src/electron/backend/personal-browser-extension-runtime';
+import { BrowserExtensionBridge, BrowserExtensionProtocolRevision } from '../../../apps/backend/src/modules/browser/adapters/browser-extension-bridge';
+import { CreatePersonalBrowserExtensionRuntime } from '../../../apps/backend/src/modules/browser/adapters/personal-browser-extension-runtime';
 
 const roots: string[] = [];
 const WorkerInstanceId = 'worker-test';

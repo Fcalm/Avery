@@ -1,14 +1,8 @@
 import { parse, type AnyNode, type Node } from 'acorn';
+import { BrowserScriptMethods, type BrowserScriptMethod } from './browser-script-contract';
+export { BrowserScriptArgumentCounts, BrowserScriptMethods, type BrowserScriptMethod } from './browser-script-contract';
 
 /** 脚本只编排既有窄工具；不解释宿主 JavaScript，不向脚本暴露对象原型或可调用的宿主函数。 */
-export const BrowserScriptMethods = {
-  navigate: 'BrowserNavigate', snapshot: 'BrowserSnapshot', screenshot: 'BrowserScreenshot',
-  readPage: 'BrowserReadPage', fill: 'BrowserFill', click: 'BrowserClick', press: 'BrowserPressKey',
-  select: 'BrowserSelect', setChecked: 'BrowserSetChecked', uploadFile: 'BrowserUploadFile',
-  fillForm: 'BrowserFillForm', validateForm: 'BrowserValidateForm', wait: 'BrowserWait',
-  switchTab: 'BrowserSwitchTab', goBack: 'BrowserGoBack',
-} as const;
-export type BrowserScriptMethod = keyof typeof BrowserScriptMethods;
 export type ScriptValue = null | boolean | number | string | ScriptValue[] | { [key: string]: ScriptValue };
 const BlockedProperties = new Set(['__proto__', 'prototype', 'constructor']);
 const ReservedNames = new Set(['page', 'console', 'undefined', ...BlockedProperties]);

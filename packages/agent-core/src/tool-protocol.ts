@@ -22,7 +22,7 @@ export function ReconcileInterruptedTools(history: AgentMessage[], settled = new
       const result = settled.get(id) ?? {
         role: 'tool' as const, tool_call_id: id,
         content: JSON.stringify({ ok: false, code: 'TOOL_RESULT_MISSING', status: 'unknown', runtimeRecovery: true,
-          message: '上次运行中断，工具回执未提交到会话历史。这不代表操作未执行，也不能据此认定成功；先核对页面或业务持久化回执，勿直接重复提交、发送或删除。' }),
+          message: 'The previous run ended before the tool receipt was recorded. The action may have executed and its outcome is unknown. Check the page or a durable business receipt before continuing. Never replay a submission, send, or deletion automatically.' }),
       };
       output.push(result); recovered.push(result);
     }

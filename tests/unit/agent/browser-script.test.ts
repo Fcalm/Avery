@@ -24,6 +24,7 @@ function Harness(options: { confirmationMode?: 'always_confirm' | 'fully_trusted
       } };
     }),
     GetStatus: vi.fn(async () => ({ available: true, running: true, pageRevision: revision, currentUrl: 'https://example.test/form' })),
+    GetBrowserTaskId: vi.fn(() => 'task-1'),
     ResetPageReferences: vi.fn(), Close: vi.fn(async () => {}),
   };
   const trace = vi.fn();
@@ -33,11 +34,20 @@ function Harness(options: { confirmationMode?: 'always_confirm' | 'fully_trusted
     confirmationMode: options.confirmationMode ?? 'fully_trusted', ports: { ...base.ports, browser, images: { Save: async () => ({ uri: 'attachment://script-screenshot/image.png', mimeType: 'image/png', detail: 'auto' }) } }, pendingBrowserActions: new Map(),
     allowedToolNames: new Set(tools.GetToolDefinitions('application').map((t) => t.definition.function.name)),
   });
-  const run = (script: string, args: Record<string, unknown> = {}, id = 'script-1') => tools.ExecuteToolCall({ id, type: 'function', function: { name: 'BrowserRunScript', arguments: JSON.stringify({ script, ...args }) } }, context);
-  return { browser, context, tools, run, trace };
+  const runBatch = (args: Record<string, unknown>, id = 'script-1') => tools.ExecuteToolCall({ id, type: 'function', function: { name: 'BrowserRunScript', arguments: JSON.stringify(args) } }, context);
+  const run = (script: string, args: Record<string, unknown> = {}, id = 'script-1') => runBatch({ script, ...args }, id);
+  return { browser, context, tools, run, runBatch, trace };
 }
 
 describe('受限浏览器脚本解释器', () => {
+  it('执行已审阅的 GPA 原文提取与事实选择，不因字段参数表过期拒绝整批',async()=>{
+    const h=Harness();
+    const selections=[{fieldId:'f4',factId:'s1'},{fieldId:'f30',sourceId:'d2',quote:'GPA：3.2',value:'3.2',field:'gpa'}];
+    const result=await h.runBatch({steps:[{action:'fillForm',args:[{mode:'execute',continuationId:'form-ab1',selections}]},{action:'validateForm',args:[]}]});
+    expect(JSON.parse(result.content)).toMatchObject({ok:true,code:'BROWSER_SCRIPT_COMPLETED'});
+    expect(h.browser.Prepare).toHaveBeenCalledWith({toolName:'BrowserFillForm',arguments:{mode:'execute',continuationId:'form-ab1',selections}});
+    expect(h.browser.Execute).toHaveBeenCalledTimes(2);
+  });
   it('支持变量、循环、条件和选择输出，顺序 await 动作', async () => {
     const call = vi.fn(async () => ({ saved: true }));
     const result = await RunBrowserScript({ script: `const fields=[{ref:'@e1',text:'学校'},{ref:'@e2',text:'专业'}];
@@ -80,6 +90,35 @@ describe('受限浏览器脚本解释器', () => {
 });
 
 describe('BrowserRunScript 工具与执行边界', () => {
+  it('结构化步骤按顺序填写和读回草稿，并保留应用层引用版本', async () => {
+    const h = Harness();
+    const result = await h.runBatch({ pageRevision: 1, steps: [{ action: 'fill', args: ['@e1', 'Hello'] }, { action: 'snapshot' }] });
+    expect(JSON.parse(result.content)).toMatchObject({ ok: true, steps: [{ tool: 'BrowserFill' }, { tool: 'BrowserSnapshot' }], observations: [{ step: 2 }] });
+    expect(h.browser.Prepare.mock.calls[0][0].arguments).toEqual({ ref: '@e1', pageRevision: 1, text: 'Hello' });
+    expect(h.browser.Execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('后续结构化步骤不合法或不在白名单时，整批不派发', async () => {
+    const h = Harness();
+    const fill = { action: 'fill', args: ['@e1', 'Hello'] };
+    const malformed = await h.runBatch({ pageRevision: 1, steps: [fill, { action: 'wait', args: [{ kind: 'unsupported', value: 'done' }] }] });
+    expect(JSON.parse(malformed.content)).toMatchObject({ ok: false, code: 'BROWSER_SCRIPT_INVALID' });
+    h.context.allowedToolNames = new Set(['BrowserRunScript', 'BrowserFill']);
+    const denied = await h.runBatch({ pageRevision: 1, steps: [fill, { action: 'snapshot' }] }, 'denied-batch');
+    expect(JSON.parse(denied.content)).toMatchObject({ ok: false, code: 'TOOL_NOT_ALLOWED' });
+    expect(h.browser.Prepare).not.toHaveBeenCalled();
+  });
+
+  it('结构化表单填写与校验同时返回各自的结果', async () => {
+    const h = Harness({ data: { businessValid: true } });
+    const result = await h.runBatch({ steps: [
+      { action: 'fillForm', args: [{ mode: 'execute', continuationId: 'form-ab1', selections: [{ fieldId: 'f1', factId: 's1' }] }] },
+      { action: 'validateForm' },
+    ] });
+    expect(JSON.parse(result.content)).toMatchObject({ ok: true, steps: [{ tool: 'BrowserFillForm' }, { tool: 'BrowserValidateForm' }], formResults: [{ step: 1 }, { step: 2, data: { businessValid: true } }] });
+    expect(h.browser.Execute).toHaveBeenCalledTimes(2);
+  });
+
   it('多个填写和 Enter 一次完成，仅最终观察，并展示逐步轨迹', async () => {
     const h = Harness();
     const result = await h.run(`for(const field of [{ref:'@e1',text:'A'},{ref:'@e2',text:'B'}]) { await page.fill(field.ref,field.text); await page.press('Enter'); } await page.snapshot();`, { pageRevision: 1 });
@@ -254,6 +293,103 @@ describe('BrowserRunScript 工具与执行边界', () => {
     expect(outcome.outcome).toBe('completed');
     expect(outcome.transcript.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content).code)).toEqual(['BROWSER_FILL_VALUE_MISMATCH','BROWSER_SNAPSHOT_CONTEXT_LOST',undefined,'BROWSER_SCRIPT_COMPLETED']);
     expect(h.browser.Execute.mock.calls.map(([{proposal}])=>proposal.toolName)).toEqual(['BrowserFill','BrowserSnapshot','BrowserClick','BrowserSnapshot']);
+  });
+
+  it.each(['check', 'form'] as const)('Kernel 对 %s 回读失败核对原文档，将故障和进度交回同一个 Run', async (kind) => {
+    const h = Harness();
+    const formFailure = { code: 'BROWSER_FILL_CLEAR_MISMATCH', fieldProgress: [
+      { fieldId: 'field-e1', state: 'write_acknowledged' }, { fieldId: 'field-e2', state: 'needs_verification' }, { fieldId: 'field-e3', state: 'not_executed' },
+    ] };
+    const failure = kind === 'form' ? formFailure : { code: 'BROWSER_CONTROL_VALUE_MISMATCH' };
+    h.browser.Execute.mockResolvedValueOnce({ status: 'status_unknown', data: { ...failure, documentId: 'doc-1' } } as never);
+    const steps = kind === 'form' ? [
+      { action: 'fillForm', args: [{ mode: 'execute', continuationId: 'form-ab1', selections: [{ fieldId: 'f1', factId: 's1' }] }] },
+      { action: 'validateForm' },
+    ] : [{ action: 'setChecked', args: ['@e1', true] }, { action: 'snapshot' }];
+    const k = CreateKernelHarness({ tools: h.tools.GetToolDefinitions('application'), executeTool: (call, ctx) => h.tools.ExecuteToolCall(call, ctx), completions: [
+      { content: '', toolCalls: [{ id: 'recover-script', type: 'function', function: { name: 'BrowserRunScript', arguments: JSON.stringify({ pageRevision: 1, steps }) } }] },
+      { content: '已核对页面。', toolCalls: [] },
+    ] });
+    k.input.toolContext = h.context;
+    const outcome = await RunAgentLoop(k.input);
+    expect(outcome.outcome).toBe('completed');
+    expect(k.modules.modelProvider.StreamCompletion).toHaveBeenCalledTimes(2);
+    expect(h.browser.Execute.mock.calls.map(([{ proposal }]) => proposal.toolName)).toEqual([kind === 'form' ? 'BrowserFillForm' : 'BrowserSetChecked', 'BrowserSnapshot']);
+    expect(JSON.parse(outcome.transcript.find(message => message.role === 'tool')!.content)).toMatchObject({
+      ok: false, code: 'BROWSER_FORM_REPLAN_REQUIRED', failedStep: 1, data: failure,
+      recovery: { replayAllowed: false, observation: { mode: 'full', pageRevision: 2 } },
+    });
+  });
+
+  it('准备快照与读取共享一次重试机会，不能反复重连', async () => {
+    const h = Harness();
+    const timeout = Object.assign(new Error('超时'), { code: 'BROWSER_COMMAND_TIMEOUT' });
+    h.browser.Prepare.mockRejectedValueOnce(timeout);
+    h.browser.Execute.mockRejectedValueOnce(timeout);
+    const result = await h.runBatch({ steps: [{ action: 'snapshot' }, { action: 'click', args: ['@e1'] }] });
+    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'BROWSER_COMMAND_TIMEOUT', failedStep: 1, remainingSteps: 1 });
+    expect(h.browser.Prepare).toHaveBeenCalledTimes(2);
+    expect(h.browser.Execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('只读重连时任务已切换，拒绝使用另一任务返回的快照', async () => {
+    const h = Harness();
+    h.browser.Execute.mockRejectedValueOnce(Object.assign(new Error('超时'), { code: 'BROWSER_COMMAND_TIMEOUT' }));
+    h.browser.Execute.mockImplementationOnce(async () => {
+      h.browser.GetBrowserTaskId.mockReturnValue('other-task');
+      return { status: 'succeeded', data: { currentUrl: 'https://other.invalid/', refs: {}, pageRevision: 2, documentId: 'other', referencesPreserved: true } };
+    });
+    const result = await h.runBatch({ steps: [{ action: 'snapshot' }, { action: 'click', args: ['@e1'] }] });
+    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'BROWSER_STALE_PAGE_REF', observations: [] });
+    expect(result.content).not.toContain('other.invalid');
+    expect(h.browser.Execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('批量写入超时后只重连读操作，保留进度并阻止换调用 ID 重放原提案', async () => {
+    const h = Harness();
+    h.browser.Execute.mockResolvedValueOnce({ status: 'status_unknown', data: {
+      code: 'BROWSER_COMMAND_TIMEOUT', documentId: 'doc-1', fieldProgress: [{ fieldId: 'a', state: 'needs_verification' }],
+    } } as never).mockRejectedValueOnce(Object.assign(new Error('断连'), { code: 'BROWSER_EXTENSION_DISCONNECTED' }));
+    const args = { pageRevision: 1, steps: [{ action: 'fill', args: ['@e1','test'] }, { action: 'click', args: ['@e2'] }] };
+    const first = await h.runBatch(args);
+    expect(JSON.parse(first.content)).toMatchObject({ code: 'BROWSER_FORM_REPLAN_REQUIRED', completedSteps: 0, failedStep: 1,
+      remainingSteps: 1, data: { fieldProgress: [{ fieldId: 'a', state: 'needs_verification' }] },
+      recovery: { replayAllowed: false, observation: { pageRevision: 2 } } });
+    expect(first.disposition).not.toBe('pause');
+    const original = h.browser.Prepare.mock.results[0].value;
+    h.browser.Prepare.mockResolvedValueOnce(await original);
+    const second = await h.runBatch(args, 'replay');
+    expect(JSON.parse(second.content)).toMatchObject({ code: 'BROWSER_FORM_REPLAN_REQUIRED', browserState: { requiresSnapshot: true } });
+    expect(h.browser.Execute.mock.calls.map(([{ proposal }]) => proposal.toolName)).toEqual(['BrowserFill','BrowserSnapshot','BrowserSnapshot']);
+  });
+
+  it('普通字段缺失文档证据后，同轮可读取核对信息，但新脚本不能再次写入', async () => {
+    const h = Harness();
+    h.browser.Execute.mockResolvedValueOnce({ status: 'status_unknown', data: { code: 'BROWSER_COMMAND_TIMEOUT' } } as never);
+    const script = { pageRevision: 1, steps: [{ action: 'fill', args: ['@e1','test'] }, { action: 'press', args: ['Enter'] }] };
+    const call = (id: string, name: string, args: unknown) => ({ content: '', toolCalls: [{ id, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } }] });
+    const k = CreateKernelHarness({ tools: h.tools.GetToolDefinitions('application'), executeTool: (c, ctx) => h.tools.ExecuteToolCall(c, ctx),
+      completions: [call('first','BrowserRunScript',script), call('read','BrowserSnapshot',{}),
+        call('second','BrowserRunScript',{ ...script, pageRevision: 2 })] });
+    k.input.toolContext = h.context;
+    const result = await RunAgentLoop(k.input);
+    expect(result.outcome).toBe('paused');
+    expect(k.modules.modelProvider.StreamCompletion).toHaveBeenCalledTimes(3);
+    expect(result.transcript.at(-1)?.content).toContain('WRITE_RECONCILIATION_REQUIRED');
+    expect(h.browser.Execute.mock.calls.map(([{ proposal }]) => proposal.toolName)).toEqual(['BrowserFill','BrowserSnapshot']);
+  });
+
+  it.each(['high-risk', 'other-document', 'login-gate'] as const)('%s 状态不明时保留暂停和后续步骤屏障', async (reason) => {
+    const h = Harness({ data: reason === 'other-document' ? { documentId: 'different-doc' } : reason === 'login-gate' ? { refs: { e1: { role: 'textbox', type: 'password' } } } : {} });
+    if (reason === 'high-risk') {
+      const prepare = h.browser.Prepare.getMockImplementation()!;
+      h.browser.Prepare.mockImplementation(async input => ({ ...await prepare(input), risk: 'high', forceConfirmation: false }));
+    }
+    h.browser.Execute.mockResolvedValueOnce({ status: 'status_unknown', data: { code: 'BROWSER_CONTROL_VALUE_MISMATCH', documentId: 'doc-1' } } as never);
+    const outcome = await h.runBatch({ pageRevision: 1, steps: [{ action: 'setChecked', args: ['@e1', true] }, { action: 'click', args: ['@e2'] }] });
+    expect(outcome.disposition).toBe('pause');
+    expect(JSON.parse(outcome.content)).toMatchObject({ code: 'STATUS_UNKNOWN', failedStep: 1 });
+    expect(h.browser.Execute.mock.calls.map(([{ proposal }]) => proposal.toolName)).toEqual(reason === 'high-risk' ? ['BrowserSetChecked'] : ['BrowserSetChecked', 'BrowserSnapshot']);
   });
 
   it('相同按键的新调用正常执行，同一调用重试仍保持幂等', async () => {

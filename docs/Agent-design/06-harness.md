@@ -254,7 +254,7 @@ ledger.started → port.execute(idempotencyKey) → business commit
 
 - 已提交：补写 receipt，不再次执行。
 - 未提交：按策略允许安全重试。
-- 无法判断：`status_unknown` + paused，交由用户核对。
+- 无法判断时封存 `status_unknown` 记录，阻止重复写入。高风险操作暂停等待用户核对。受限的普通字段故障可保留同轮读取能力，具体边界见 [恢复策略](01-loop.md#11-恢复策略)。
 
 不能因为模型没有收到 tool result 就推断工具没有执行。
 

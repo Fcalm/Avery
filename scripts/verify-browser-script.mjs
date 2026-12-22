@@ -4,8 +4,8 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { AgentBrowserRuntime } from '../apps/backend/dist/electron/backend/agent-browser-runtime.js';
-import { PersonalBrowserCdpRuntime } from '../apps/backend/dist/electron/backend/personal-browser-cdp-runtime.js';
+import { AgentBrowserRuntime } from '../apps/backend/dist/modules/browser/adapters/agent-browser-runtime.js';
+import { PersonalBrowserCdpRuntime } from '../apps/backend/dist/modules/browser/adapters/personal-browser-cdp-runtime.js';
 import { CreateToolsModule } from '../packages/agent-modules-defaults/dist/tools.js';
 
 // 仅测试此进程创建的本地表单和独立 Chrome；不读取用户配置、登录状态或招聘站点。

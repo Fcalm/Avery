@@ -1,13 +1,14 @@
 import { createServer, type Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EgoBrowserBootstrap } from '../../../apps/backend/src/electron/backend/ego-browser-bootstrap';
-import { AgentBrowserRuntime } from '../../../apps/backend/src/electron/backend/agent-browser-runtime';
-import type { BrowserExtensionBridge } from '../../../apps/backend/src/electron/backend/browser-extension-bridge';
-import { PersonalBrowserCdpError, type PersonalBrowserRuntimePort } from '../../../apps/backend/src/electron/backend/personal-browser-cdp-runtime';
-import { DescribeEgoCliExit, EgoBrowserRuntimeProvider, type EgoWorkspaceBinding } from '../../../apps/backend/src/electron/backend/ego-browser-runtime';
-import { BuildEgoNativeLaunch, QuoteWindowsArgument } from '../../../apps/backend/src/electron/backend/ego-browser-launcher';
-import * as EgoBrowserLauncher from '../../../apps/backend/src/electron/backend/ego-browser-launcher';
+import { EgoBrowserBootstrap } from '../../../apps/backend/src/modules/browser/adapters/ego-browser-bootstrap';
+import { AgentBrowserRuntime } from '../../../apps/backend/src/modules/browser/adapters/agent-browser-runtime';
+import type { BrowserExtensionBridge } from '../../../apps/backend/src/modules/browser/adapters/browser-extension-bridge';
+import { PersonalBrowserCdpError, type PersonalBrowserRuntimePort } from '../../../apps/backend/src/modules/browser/adapters/personal-browser-cdp-runtime';
+import type { EgoWorkspaceBinding } from '../../../apps/backend/src/modules/browser/application/browser-session-port';
+import { DescribeEgoCliExit, EgoBrowserRuntimeProvider } from '../../../apps/backend/src/modules/browser/adapters/ego-browser-runtime';
+import { BuildEgoNativeLaunch, QuoteWindowsArgument } from '../../../apps/backend/src/modules/browser/adapters/ego-browser-launcher';
+import * as EgoBrowserLauncher from '../../../apps/backend/src/modules/browser/adapters/ego-browser-launcher';
 import { SettingsSubmitSchema } from '../../../packages/contracts/src/write-schemas';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -288,7 +289,7 @@ describe('ego lite 空间与 CDP 适配', () => {
     const h = RoutingHarness();
     const original: EgoWorkspaceBinding = { id: 7, name: 'Avery ego-original', state: 'agent', targetId: 'original-tab' };
     const save = vi.fn(async () => undefined);
-    h.runtime.SetWorkspaceScope({ read: () => original, save, userApproved: false });
+    h.runtime.SetWorkspaceScope({ read: () => original, save });
     h.provider.CreateRuntime.mockRejectedValue(new PersonalBrowserCdpError('BROWSER_TASK_RETIRED', 'The original workspace is gone.'));
     try {
       await h.runtime.SetEngine('ego');
@@ -296,11 +297,34 @@ describe('ego lite 空间与 CDP 适配', () => {
         await expect(h.runtime.ManageWorkspace(action, {})).rejects.toMatchObject({ code: 'BROWSER_TASK_RETIRED' });
       }
       expect(h.provider.CreateRuntime.mock.calls).toEqual([
-        [expect.objectContaining({ workspace: original, userApproved: false })],
-        [expect.objectContaining({ workspace: original, userApproved: false })],
+        [expect.objectContaining({ workspace: original, reclaimWorkspace: true })],
+        [expect.objectContaining({ workspace: original, reclaimWorkspace: false })],
       ]);
       expect(save).not.toHaveBeenCalled();
       expect(h.createExtensionRuntime).not.toHaveBeenCalled();
+    } finally { await h.runtime.Close(); }
+  });
+
+  it('只由显式续接接管已交接的工作区，普通页面工具不改变控制权', async () => {
+    const h = RoutingHarness();
+    let workspace: EgoWorkspaceBinding | undefined = { id: 7, name: 'Avery ego-original', state: 'delegated', targetId: 'original-tab' };
+    h.runtime.SetWorkspaceScope({ read: () => workspace, save: async value => { workspace = value; } });
+    try {
+      await h.runtime.SetEngine('ego');
+      const snapshot = await h.runtime.Prepare({ toolName: 'BrowserSnapshot', arguments: {} });
+      await expect(h.runtime.Execute({ proposal: snapshot })).rejects.toMatchObject({ code: 'BROWSER_WORKSPACE_RESUME_REQUIRED' });
+      expect(h.provider.CreateRuntime).not.toHaveBeenCalled();
+      const original = workspace;
+      // 同一工作区通过原生接管后才更新本地归属。
+      const runtime = {
+        Connect: vi.fn(async () => ({ anchorUrl: '' })), IsConnected: () => true,
+        Close: vi.fn(async () => undefined), ResetReferences: vi.fn(), Run: vi.fn(),
+        GetWorkspace: () => ({ ...original!, state: 'agent' as const }),
+      };
+      h.provider.CreateRuntime.mockResolvedValueOnce(runtime);
+      await expect(h.runtime.ManageWorkspace('resume', {})).resolves.toEqual({ state: 'agent' });
+      expect(h.provider.CreateRuntime).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspace: original, reclaimWorkspace: true }));
+      expect(workspace).toMatchObject({ id: 7, targetId: 'original-tab', state: 'agent' });
     } finally { await h.runtime.Close(); }
   });
 

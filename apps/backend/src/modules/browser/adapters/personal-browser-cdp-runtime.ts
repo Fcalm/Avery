@@ -1,6 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as Delay } from 'node:timers/promises';
-import type { BrowserExtensionTargetInfo, BrowserTaskCleanupOutcome } from './browser-extension-bridge';
+import type { BrowserExtensionTargetInfo } from './browser-extension-bridge';
+import type { BrowserTaskCleanupOutcome, BrowserWriteFailureEvidence } from '../application/browser-session-port';
+import { ParsePhoenixSelectRequest, PhoenixSelectExpression } from './browser-phoenix-select';
 
 const SocketOpen = 1;
 const DefaultTimeoutMs = 60_000;
@@ -54,6 +56,7 @@ type CdpTargetInfo = BrowserExtensionTargetInfo;
 
 type PendingCommand = {
   method: string;
+  sessionId?: string;
   sideEffect: boolean;
   resolve: (value: Record<string, any>) => void;
   reject: (error: Error) => void;
@@ -105,7 +108,7 @@ export interface PersonalBrowserCdpRuntimeOptions {
 }
 
 export class PersonalBrowserCdpError extends Error {
-  constructor(public readonly code: string, message: string, public readonly statusUnknown = false) {
+  constructor(public readonly code: string, message: string, public readonly statusUnknown = false, public readonly writeEvidence?: BrowserWriteFailureEvidence) {
     super(message);
     this.name = 'PersonalBrowserCdpError';
   }
@@ -144,7 +147,7 @@ const RuntimeEvaluateResultKeys = new Set(['result', 'exceptionDetails']);
 
 // CDP command response envelope 只允许 id + result/error；扩展 transport
 // 的 statusUnknown 是 error 上明确审计过的兼容字段，其他字段一律拒绝。
-const CdpResponseKeys = new Set(['id', 'result', 'error']);
+const CdpResponseKeys = new Set(['id', 'result', 'error', 'sessionId']);
 const CdpErrorKeys = new Set(['code', 'message', 'data', 'statusUnknown']);
 const TargetGetTargetsResultKeys = new Set(['targetInfos']);
 const TargetInfoResultKeys = new Set(['targetInfo']);
@@ -331,8 +334,12 @@ const TargetInfoKeys = new Set([
   'readyState',
 ]);
 
+// 新版 Edge 直连 CDP 额外提供数值 pid（未分配时为 0），它不参与标签页身份判定。
+const DirectTargetInfoKeys = new Set([...TargetInfoKeys, 'pid']);
 function IsTargetInfo(value: unknown, requireTabId = false): value is CdpTargetInfo {
-  if (!IsPlainDataRecord(value, TargetInfoKeys)) return false;
+  if (!IsPlainDataRecord(value, requireTabId ? TargetInfoKeys : DirectTargetInfoKeys)) return false;
+  const pid = ReadOwnData(value, 'pid');
+  if (pid.present && (typeof pid.value !== 'number' || !Number.isSafeInteger(pid.value) || pid.value < 0)) return false;
   const targetId = ReadOwnData(value, 'targetId');
   if (!targetId.present || typeof targetId.value !== 'string' || targetId.value.length === 0) return false;
   const stringFields = ['type', 'title', 'url', 'openerId', 'openerFrameId', 'browserContextId', 'subtype', 'readyState'];
@@ -575,7 +582,8 @@ const SnapshotExpression = (includeFormFields = false) => `(() => {
     const controlVisible = visible(element);
     if (!controlVisible && !bossHiddenImageInput && !hiddenFileInputSurface) continue;
     // Host 表单规划需保留被固定页头遮挡的字段；实际操作仍逐次执行 Locate 的命中检查。
-    const planningField = ${includeFormFields} && String(element.getAttribute('aria-label') || '').startsWith('__avery_field__');
+    const planningField = ${includeFormFields} && (String(element.getAttribute('aria-label') || '').startsWith('__avery_field__')
+      || element.hasAttribute('data-avery-dynamic-option') || element.hasAttribute('data-avery-date-editor'));
     if (controlVisible && !exposed(element) && !planningField) continue;
     if (tag === 'input' && type === 'hidden') continue;
     let href;
@@ -797,7 +805,10 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
           && (!errorMessage.present || typeof errorMessage.value === 'string')
           && (!statusUnknown.present || typeof statusUnknown.value === 'boolean');
       })());
+    // 直连 CDP 的扁平会话回包携带 sessionId，扩展可省略。若存在则必须和原始请求严格一致。
+    const responseSession = ReadOwnData(message, 'sessionId');
     const validEnvelope = IsPlainDataRecord(message, CdpResponseKeys)
+      && (!responseSession.present || (typeof responseSession.value === 'string' && responseSession.value === candidatePending?.sessionId))
       && hasOwnId
       && hasResult !== hasError
       && (!hasResult || IsPlainRecord(resultField.value))
@@ -897,6 +908,7 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
       effectiveOptions.signal?.addEventListener('abort', Abort, { once: true });
       this.pending.set(id, {
         method,
+        sessionId,
         sideEffect,
         resolve: resolveCommand,
         reject: rejectCommand,
@@ -1382,7 +1394,7 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
       };
       let element;
       element = globalThis.__averySnapshotNodes?.nodes.get(expected.nodeId)?.deref();
-      if (!(element instanceof HTMLElement) || !element.isConnected) return { stale: true };
+      if (!(element instanceof HTMLElement) || !element.isConnected) return { stale: true, reason: 'node_disconnected' };
       const actual = {
         tag: element.tagName.toLowerCase(),
         role: roleOf(element),
@@ -1393,14 +1405,14 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
       // 普通 Snapshot 仍校验可访问名称，避免页面更新后误操作同路径下的新元素。
       const temporaryFormName = String(expected.name || '').startsWith('__avery_field__');
       if (actual.tag !== expected.tag || actual.type !== expected.type
-        || (!temporaryFormName && (actual.role !== expected.role || actual.name !== expected.name))) return { stale: true };
+        || (!temporaryFormName && (actual.role !== expected.role || actual.name !== expected.name))) return { stale: true, reason: 'fingerprint_changed' };
       // 日期候选已由面板滚动显露；再次居中会滚动页面并触发 ATS 关闭弹层，导致点击落在旧坐标。
       const alignment = element.hasAttribute('data-avery-date-editor') ? 'nearest' : 'center';
       if (innerWidth <= 0 || innerHeight <= 0) return { unavailableViewport: true };
       element.scrollIntoView({ block: alignment, inline: alignment, behavior: 'instant' });
       const rect = element.getBoundingClientRect();
       const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity || 1) <= 0 || rect.width <= 0 || rect.height <= 0) return { stale: true };
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity || 1) <= 0 || rect.width <= 0 || rect.height <= 0) return { stale: true, reason: 'not_visible' };
       const left = Math.max(1, rect.left + 2);
       const right = Math.min(innerWidth - 1, rect.right - 2);
       const top = Math.max(1, rect.top + 2);
@@ -1416,6 +1428,7 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
       });
       return {
         stale: !point,
+        ...(!point ? { reason: 'covered_or_outside_viewport' } : {}),
         x: point?.[0],
         y: point?.[1],
         tag: actual.tag,
@@ -1431,13 +1444,17 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
     })()`;
   }
 
-  private async Locate(locator: ElementFingerprint, options: PersonalBrowserCommandOptions): Promise<Record<string, any>> {
+  private async Locate(locator: ElementFingerprint, options: PersonalBrowserCommandOptions, activateTarget = false): Promise<Record<string, any>> {
+    // 激活标签页可能恢复焦点、滚动位置或视口；必须先激活，再计算和命中核验坐标。
+    if(activateTarget && this.taskTargetId)await this.Send('Target.activateTarget',{targetId:this.taskTargetId},undefined,options);
     const value = this.Value(await this.EvaluateReference(this.LocateExpression(locator), locator, options));
     if (value?.unavailableViewport === true) {
       throw new PersonalBrowserCdpError('BROWSER_COMMAND_FAILED', 'The browser task page has no visible viewport. Restore the browser window before continuing.');
     }
     if (!value || value.stale === true || !Number.isFinite(value.x) || !Number.isFinite(value.y)) {
-      throw new PersonalBrowserCdpError('BROWSER_STALE_PAGE_REF', 'The browser element changed or is no longer clickable. Take a new snapshot.');
+      const reason = ['node_disconnected', 'fingerprint_changed', 'not_visible', 'covered_or_outside_viewport'].includes(value?.reason)
+        ? ` (${value.reason})` : '';
+      throw new PersonalBrowserCdpError('BROWSER_STALE_PAGE_REF', `The browser element changed or is no longer clickable${reason}. Take a new snapshot.`);
     }
     if (value.disabled === true) throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'The browser element is disabled.');
     return value;
@@ -1445,17 +1462,16 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
 
   private async ClickPoint(point: { x: number; y: number }, options: PersonalBrowserCommandOptions): Promise<void> {
     const sessionId = this.taskSessionId ?? undefined;
-    // BOSS 在标签页失去激活状态时可能静默丢弃 CDP 鼠标事件，动作前重新激活专用任务页。
-    if (this.taskTargetId) await this.Send('Target.activateTarget', { targetId: this.taskTargetId }, undefined, options);
+    // 调用方已经在 Locate 前激活；这里不再改变页面状态，避免刚核验的坐标失效。
     await this.Send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(point.x), y: Math.round(point.y), button: 'none', pointerType: 'mouse' }, sessionId, options);
     await this.Send('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(point.x), y: Math.round(point.y), button: 'left', buttons: 1, clickCount: 1, pointerType: 'mouse' }, sessionId, options, true);
-    await this.Pause(80, options, true);
+    // CDP 回执保证按下与释放的顺序；组件渲染由后置观察等待，不为每次点击固定按住 80ms。
     await this.Send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(point.x), y: Math.round(point.y), button: 'left', buttons: 0, clickCount: 1, pointerType: 'mouse' }, sessionId, options, true);
   }
 
   private async Click(ref: unknown, options: PersonalBrowserCommandOptions): Promise<Record<string, any>> {
     const locator = this.Ref(ref);
-    const point = await this.Locate(locator, options);
+    const point = await this.Locate(locator, options, true);
     await this.ClickPoint(point as { x: number; y: number }, options);
     return { clicked: true };
   }
@@ -1490,11 +1506,11 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
     try { result = this.Value(await this.EvaluateReference(expression, locator, options)); }
     catch (error) {
       // 写入后的只读核验也可能因导航或断连失败；这不能把已发生的写入降格成可安全重试。
-      if (textMayHaveChanged && error instanceof PersonalBrowserCdpError) throw new PersonalBrowserCdpError(error.code, error.message, true);
+      if (textMayHaveChanged && error instanceof PersonalBrowserCdpError) throw new PersonalBrowserCdpError(error.code, error.message, true, { documentId: locator.documentId });
       throw error;
     }
     // 聚焦检查失败时尚未清空或插入文本；清空之后的失败仍需核对页面，不能自动重试写入。
-    if (result?.stale) throw new PersonalBrowserCdpError('BROWSER_STALE_PAGE_REF', `The browser input changed (${stage}). Take a new snapshot.`, textMayHaveChanged);
+    if (result?.stale) throw new PersonalBrowserCdpError('BROWSER_STALE_PAGE_REF', `The browser input changed (${stage}). Take a new snapshot.`, textMayHaveChanged, { documentId: locator.documentId });
     if (result?.fillStateValid !== true) {
       const reason = result?.disabled ? 'disabled' : result?.readOnly ? 'read_only'
         : result?.focused === false ? 'focus_lost' : result?.valueMatches === false ? 'value_mismatch' : 'invalid_state';
@@ -1502,7 +1518,10 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
         // 原节点和焦点均已核实，只是值未保留。交给 Agent 观察后重规划，不能自动重写或继续脚本。
         throw new PersonalBrowserCdpError('BROWSER_FILL_VALUE_MISMATCH', 'The original input did not retain the requested value. Take a fresh snapshot and replan; do not replay this fill or press Enter blindly.');
       }
-      throw new PersonalBrowserCdpError('BROWSER_COMMAND_FAILED', `Input replacement failed (${stage}: ${reason}). ${textMayHaveChanged ? 'Verify the current field value before continuing.' : 'No text was replaced. Observe the field before continuing.'}`, textMayHaveChanged);
+      if (stage === 'clear' && reason === 'value_mismatch') {
+        throw new PersonalBrowserCdpError('BROWSER_FILL_CLEAR_MISMATCH', 'The input was not empty after clearing. Text insertion was not attempted.', true, { documentId: locator.documentId });
+      }
+      throw new PersonalBrowserCdpError('BROWSER_COMMAND_FAILED', `Input replacement failed (${stage}: ${reason}). ${textMayHaveChanged ? 'Verify the current field value before continuing.' : 'No text was replaced. Observe the field before continuing.'}`, textMayHaveChanged, { documentId: locator.documentId });
     }
   }
 
@@ -1515,18 +1534,18 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
   private async Fill(ref: unknown, text: unknown, options: PersonalBrowserCommandOptions): Promise<Record<string, any>> {
     const value = RequireText(text, 'text');
     const locator = this.Ref(ref);
-    const point = await this.Locate(locator, options);
+    const point = await this.Locate(locator, options, true);
     if (point.type === 'password') throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'Password inputs cannot be filled by the personal-browser driver.');
     if (point.selectionOnly === true) throw new PersonalBrowserCdpError('BROWSER_SELECT_REQUIRED', 'This is a selection-only input. Use BrowserFillForm to select observed options; only the popup search input may be filled for filtering.');
     if (point.readOnly === true) throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'The browser input is read-only.');
     if (!['input', 'textarea'].includes(point.tag) && point.contentEditable !== true) throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'BrowserFill requires a text input.');
-    if (point.tag === 'input' && point.type === 'date') {
+    if (point.tag === 'input' && ['date','month'].includes(point.type)) {
       const expression = `(() => {
         const expected = ${SafeJson(locator)};
         const requested = ${SafeJson(value)};
         let element;
         element = globalThis.__averySnapshotNodes?.nodes.get(expected.nodeId)?.deref();
-        if (!(element instanceof HTMLInputElement) || !element.isConnected || element.type !== 'date') return { stale: true };
+        if (!(element instanceof HTMLInputElement) || !element.isConnected || element.type !== ${SafeJson(point.type)}) return { stale: true };
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
         if (!setter) return { unsupported: true };
         setter.call(element, requested);
@@ -1543,10 +1562,18 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
     }
     await this.ClickPoint(point as { x: number; y: number }, options);
     await this.AssertFillState(locator, undefined, options, 'focus');
-    await this.ClearFocused(options);
-    await this.AssertFillState(locator, '', options, 'clear');
-    await this.InsertText(value, options);
-    await this.AssertFillState(locator, value, options, 'insert');
+    try {
+      await this.ClearFocused(options);
+      await this.AssertFillState(locator, '', options, 'clear');
+      await this.InsertText(value, options);
+      await this.AssertFillState(locator, value, options, 'insert');
+    } catch (error) {
+      // 清空和插入可能在回执到达前断线，保留操作开始时的文档身份用于核对。
+      if (error instanceof PersonalBrowserCdpError && error.statusUnknown && !error.writeEvidence) {
+        throw new PersonalBrowserCdpError(error.code, error.message, true, { documentId: locator.documentId });
+      }
+      throw error;
+    }
     return { filled: true, textLength: value.length };
   }
 
@@ -1585,8 +1612,20 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
     const expression = `(() => {
       const expected = ${SafeJson(locator)};
       const expectedControlValue = ${SafeJson(expectedValue)};
-      const element = globalThis.__averySnapshotNodes?.nodes.get(expected.nodeId)?.deref();
-      if (!(element instanceof HTMLElement) || !element.isConnected) return {matches:false};
+      let element = globalThis.__averySnapshotNodes?.nodes.get(expected.nodeId)?.deref();
+      if (!(element instanceof HTMLElement)) return {matches:false};
+      // 原生联动控件在 change 后可能同步重绘。只对同文档、唯一 ID 和相同业务属性做只读核验，绝不重放写入。
+      if (!element.isConnected) {
+        if (!element.id || !(element instanceof HTMLSelectElement || element instanceof HTMLInputElement)) return {matches:false};
+        const peers = document.querySelectorAll('#' + CSS.escape(element.id));
+        const next = peers[0];
+        if (peers.length !== 1 || next.tagName !== element.tagName || next.type !== element.type
+          || next.name !== element.name || next.getAttribute('data-path') !== element.getAttribute('data-path')
+          || next.getAttribute('form') !== element.getAttribute('form')
+          || (element instanceof HTMLInputElement && next.value !== element.value)
+          || (element instanceof HTMLSelectElement && next.selectedOptions[0]?.label !== element.selectedOptions[0]?.label)) return {matches:false};
+        element = next;
+      }
       const actual = ${JSON.stringify(kind)} === 'select' ? element.value
         : element instanceof HTMLInputElement ? element.checked
         : ['true','false'].includes(element.getAttribute('aria-checked')) ? element.getAttribute('aria-checked') === 'true' : undefined;
@@ -1595,16 +1634,16 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
     let result: Record<string, any>;
     try { result = this.Value(await this.EvaluateReference(expression, locator, options)); }
     catch (error) {
-      if (error instanceof PersonalBrowserCdpError) throw new PersonalBrowserCdpError(error.code, error.message, true);
+      if (error instanceof PersonalBrowserCdpError) throw new PersonalBrowserCdpError(error.code, error.message, true, { documentId: locator.documentId });
       throw error;
     }
-    if (result?.matches !== true) throw new PersonalBrowserCdpError('BROWSER_COMMAND_FAILED', 'The control did not retain the requested value. Verify the current field before continuing.', true);
+    if (result?.matches !== true) throw new PersonalBrowserCdpError('BROWSER_CONTROL_VALUE_MISMATCH', 'The control did not retain the requested value.', true, { documentId: locator.documentId });
   }
 
   private async SetChecked(ref: unknown, checked: unknown, options: PersonalBrowserCommandOptions): Promise<Record<string, any>> {
     if (typeof checked !== 'boolean') throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'checked must be a boolean.');
     const locator = this.Ref(ref);
-    const point = await this.Locate(locator, options);
+    const point = await this.Locate(locator, options, true);
     if (!['checkbox', 'radio'].includes(locator.role) && !['checkbox', 'radio'].includes(point.type)) {
       throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'BrowserSetChecked requires a checkbox or radio input.');
     }
@@ -1840,6 +1879,20 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
     await this.EnsureTaskTarget(undefined, options);
     if (name === 'get' && args[0] === 'url') return { success: true, data: { url: (await this.AssertTaskTarget(options)).url } };
     if (name === 'snapshot') return { success: true, data: await this.Snapshot(options, args.includes('--form')) };
+    if (name === 'form-select') {
+      let raw: unknown;
+      try { raw = JSON.parse(RequireText(args[0], 'form-select request', 10_000)); } catch { throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'Invalid internal form-select request.'); }
+      const request = args.length === 1 ? ParsePhoenixSelectRequest(raw) : undefined;
+      if (!request) throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'Invalid internal form-select request.');
+      // 这是写事务：取消、断线或超时必须进入既有结果未知路径，不能作为只读 eval 自动重放。
+      const response=await this.Evaluate(PhoenixSelectExpression(request), options, true, true, true);
+      try { return { success: true, data:this.Value(response) }; }
+      catch(error){
+        // 写请求已有回执，但结果结构损坏时仍无法证明是否提交，禁止按普通失败重放。
+        if(error instanceof PersonalBrowserCdpError)throw new PersonalBrowserCdpError(error.code,error.message,true,error.writeEvidence);
+        throw error;
+      }
+    }
     if (name === 'eval') {
       if (args.length !== 2 || args[0] !== '-b' || !/^[A-Za-z0-9+/]+={0,2}$/.test(args[1] ?? '')) {
         throw new PersonalBrowserCdpError('BROWSER_ARGUMENT_INVALID', 'The Host browser expression is invalid.');
@@ -1897,12 +1950,25 @@ export class PersonalBrowserCdpRuntime implements PersonalBrowserRuntimePort {
         throw new PersonalBrowserCdpError('BROWSER_COMMAND_NOT_ALLOWED', 'The personal-browser batch only accepts one to thirty Host-planned fill, select, or radio-check commands.');
       }
       for (const item of commands) await this.Locate(this.Ref(item[1]), options);
+      const results: Array<{ success: true } | { success: false; code: string }> = [];
       for (const item of commands) {
-        if (item[0] === 'fill') await this.Fill(item[1], item[2], options);
-        else if (item[0] === 'select') await this.Select(item[1], item[2], options);
-        else await this.SetChecked(item[1], true, options);
+        try {
+          if (item[0] === 'fill') await this.Fill(item[1], item[2], options);
+          else if (item[0] === 'select') await this.Select(item[1], item[2], options);
+          else await this.SetChecked(item[1], true, options);
+          results.push({ success: true });
+        } catch (error) {
+          // 受控表单可能在一批写入中重建节点。保留已执行回执，下一批须按新页面重规划。
+          if (!(error instanceof PersonalBrowserCdpError)) throw error;
+          if (error.statusUnknown) {
+            throw new PersonalBrowserCdpError(error.code, error.message, true, { ...error.writeEvidence, completedBatchCommands: results.length });
+          }
+          if (error.code === 'CANCELLED' || !results.length) throw error;
+          results.push({ success: false, code: error.code });
+          break;
+        }
       }
-      return { success: true, data: { results: commands.map(() => ({ success: true })) } };
+      return { success: true, data: { results } };
     }
     if (name === 'select') return { success: true, data: await this.Select(args[0], args[1], options) };
     if (name === 'check' || name === 'uncheck') return { success: true, data: await this.SetChecked(args[0], name === 'check', options) };

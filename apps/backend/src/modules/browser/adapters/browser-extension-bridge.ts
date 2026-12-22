@@ -1,3 +1,4 @@
+import type { BrowserTaskCleanupOutcome } from '../application/browser-session-port';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -69,18 +70,6 @@ export type BrowserExtensionBridgeDiagnostic = {
 };
 
 const SettledCommandRetentionMs = 60_000;
-
-export type BrowserTaskCleanupOutcome = {
-  status: 'confirmed' | 'status_unknown' | 'failed';
-  browserTaskId: string | null;
-  code?: string;
-  message?: string;
-  closedTabs: number;
-  /** 页面保留且任务权限已收回时记录；不等于仍可由原任务继续操作。 */
-  retainedTabs?: number;
-  /** null means the extension could not report an exact count. */
-  unknownTabs: number | null;
-};
 
 export type BrowserExtensionTargetInfo = {
   targetId: string;

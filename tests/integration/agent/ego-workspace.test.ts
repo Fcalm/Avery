@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentStreamEvent, BrowserEngine } from '../../../packages/agent-sdk/src';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
-import { AgentBrowserRuntime } from '../../../apps/backend/src/electron/backend/agent-browser-runtime';
-import { BrowserExtensionBridge } from '../../../apps/backend/src/electron/backend/browser-extension-bridge';
-import { EgoBrowserRuntimeProvider } from '../../../apps/backend/src/electron/backend/ego-browser-runtime';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
+import { AgentBrowserRuntime } from '../../../apps/backend/src/modules/browser/adapters/agent-browser-runtime';
+import { BrowserExtensionBridge } from '../../../apps/backend/src/modules/browser/adapters/browser-extension-bridge';
+import { EgoBrowserRuntimeProvider } from '../../../apps/backend/src/modules/browser/adapters/ego-browser-runtime';
 import { EvaluationTestCredentials } from '../../fixtures/evaluation-credentials';
 
 const send = { sessionId: 'workspace-session', requestId: 'workspace-run', content: '填写表单，保留供我提交。', provider: 'DeepSeek' as const,
@@ -55,7 +55,7 @@ describe('Avery Ego 工作区', () => {
 
   it.runIf(process.env.AVERY_TEST_LIVE_EGO === '1')('用真实 Ego 填写本机表单，重启 Avery 后接回原页，并保留或关闭工作区', async () => {
     // 使用生产构建的固定脚本，避免测试转换器改写被序列化给 Ego 的 import。
-    const production = createRequire(import.meta.url)('../../../apps/backend/dist/electron/backend/ego-browser-runtime.js') as typeof import('../../../apps/backend/src/electron/backend/ego-browser-runtime');
+    const production = createRequire(import.meta.url)('../../../apps/backend/dist/modules/browser/adapters/ego-browser-runtime.js') as typeof import('../../../apps/backend/src/modules/browser/adapters/ego-browser-runtime');
     const executable = await production.ResolveEgoBrowserExecutable();
     if (!executable) throw new Error('Ego Lite CLI is required for this run.');
     const root = await mkdtemp(join(tmpdir(), 'avery-live-ego-workspace-'));
@@ -106,18 +106,21 @@ describe('Avery Ego 工作区', () => {
             await currentRuntime.SuspendWorkspace();
             return call('BrowserWorkspace', { action: 'handoff', instruction: '请处理浏览器中的手动步骤。' });
           case 5:
-          case 9: return call('BrowserSnapshot', { mode: 'full' });
+          case 9: return call('BrowserWorkspace', { action: 'resume' });
           case 6:
           case 10:
+            expect(tool).toMatchObject({ state: 'agent', browserState: { requiresSnapshot: true } });
+            return call('BrowserSnapshot', { mode: 'full' });
+          case 7:
+          case 11:
             snapshots.push(tool.data);
             expect(JSON.stringify(tool.data)).toContain(draft);
             return call('BrowserWorkspace', { action: 'keep' });
-          case 7:
-          case 11: return Reply('已保留原申请表，等待用户提交。');
-          case 8: return call('BrowserWorkspace', { action: 'resume' });
-          case 12: return call('BrowserWorkspace', { action: 'open' });
-          case 13: return call('BrowserWorkspace', { action: 'close' });
-          case 14:
+          case 8:
+          case 12: return Reply('已保留原申请表，等待用户提交。');
+          case 13: return call('BrowserWorkspace', { action: 'open' });
+          case 14: return call('BrowserWorkspace', { action: 'close' });
+          case 15:
             expect(tool.state).toBe('closed');
             return Reply('工作区已关闭。');
           default: throw new Error('Unexpected model turn.');
@@ -140,17 +143,16 @@ describe('Avery Ego 工作区', () => {
       spaceNames.set(workspace.id, workspace.name);
       return workspace;
     };
-    const answer = async (host: AgentHost, requestId: string) => {
-      const prompt = events.filter(event => event.type === 'question_requested').at(-1);
-      expect(prompt, JSON.stringify(events.filter(e => e.type === 'error' || e.type === 'paused'))).toMatchObject({ requestId, confirmationId: expect.any(String) });
-      await host.RespondToInteraction({
-        kind: 'answer', requestId, sessionId: send.sessionId, interactionId: prompt!.confirmationId!,
-        answers: { 'browser-workspace-resume': '继续操作' },
-      });
-    };
     try {
       let host = openHost();
       await host.Send(send);
+      expect(phase).toBe(5);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'browser_user_action', requestId: send.requestId,
+        browserAction: expect.objectContaining({ summary: expect.stringContaining('继续任务') }),
+      }));
+      expect(events).toContainEqual(expect.objectContaining({ type: 'waiting_user_input', requestId: send.requestId }));
+      expect(events.some(event => event.type === 'question_requested' || event.type === 'browser_confirmation')).toBe(false);
       const first = await getSpace(0);
       expect(first.targetId).toBeTruthy();
       expect(await getSpace(1)).toMatchObject({ id: first.id, targetId: first.targetId });
@@ -158,18 +160,18 @@ describe('Avery Ego 工作区', () => {
       hosts.delete(host);
       browserEngine = 'edge';
       host = openHost();
-      await answer(host, send.requestId);
+      await host.Send({ ...send, requestId: 'resume-delegated', content: '我已处理完，请继续任务。', confirmationMode: 'always_confirm' });
       const afterHandoff = await getSpace(2);
       expect(afterHandoff).toMatchObject({ id: first.id, targetId: first.targetId });
-      await host.Send({ ...send, requestId: 'resume-held', content: '请继续使用之前保留的原表单。' });
-      await answer(host, 'resume-held');
+      await host.Send({ ...send, requestId: 'resume-held', content: '请继续使用之前保留的原表单。', confirmationMode: 'always_confirm' });
+      expect(events.some(event => event.type === 'question_requested' || event.type === 'browser_confirmation')).toBe(false);
       expect(await getSpace(3)).toMatchObject({ id: first.id, targetId: first.targetId });
       expect(snapshots).toHaveLength(3);
       expect(requests.every(body => body.tools.some(tool => tool.function.name === 'BrowserWorkspace'))).toBe(true);
       browserEngine = 'ego';
       await host.Send({ ...send, sessionId: 'workspace-close-session', requestId: 'close-workspace', content: '新开工作区，然后关闭。' });
       expect((await getSpace(4)).id).not.toBe(first.id);
-      expect(phase).toBe(15);
+      expect(phase).toBe(16);
     } finally {
       for (const host of hosts) await host.Close();
       // 仅清理本测试创建且身份全匹配的工作区。
