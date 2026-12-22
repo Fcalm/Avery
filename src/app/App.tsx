@@ -26,6 +26,7 @@ import { TooltipLayer } from '../shared/components/TooltipLayer';
 import { AppendRoute, CreateNavigationHistory, MoveNavigationIndex, SameRoute, type RouteSnapshot } from './navigationHistory';
 import type { PageId } from '../types/domain';
 import { ModeOfScenario } from '../features/conversation/workspaceMode';
+import { AutomationsPage } from '../features/automation/AutomationsPage';
 
 /** 「启动时打开-恢复上次的对话」用的本机记录：只存会话 id，随工作空间之外的本机偏好保存。 */
 const LastConversationKey = 'avery-last-conversation-id';
@@ -169,6 +170,15 @@ function AppContent() {
     setPage(destination);
   }
 
+  async function OpenAutomationConversation(id: string) {
+    const conversation = conversations.find((item) => item.id === id) ?? (await workspace.refetch()).data?.conversations.find((item) => item.id === id);
+    if (!conversation || conversation.archived) { ShowNotice('该结果会话已归档或删除。', 'info'); return; }
+    setWorkspaceMode(ModeOfScenario(conversation.scenarioId));
+    setActiveConversationId(id);
+    setAssistantView('chat');
+    setPage('assistant');
+  }
+
   function CloseTutorial(destination?: PageId) {
     if (destination) NavigatePage(destination);
     setReviewingTutorial(false);
@@ -222,6 +232,7 @@ function AppContent() {
         {(conversationToolbar) => <>
         {/* 在途 Agent 依赖 Renderer 流订阅写回消息终态；导航时隐藏而非卸载，避免遗漏流事件。 */}
         <section className="assistant-page-presence" hidden={page !== 'assistant'}><AssistantPage onNavigate={NavigatePage} toolbar={conversationToolbar} /></section>
+        {page === 'automation' && <AutomationsPage onOpenConversation={(id) => void OpenAutomationConversation(id)} />}
         {page === 'jobs' && <JobsPage onGoAssistant={() => setPage('assistant')} />}{page === 'applications' && <ApplicationsPage onNavigate={NavigatePage} />}{page === 'resumes' && <ResumesPage onGoAssistant={() => setPage('assistant')} />}{page === 'profiles' && <ProfilesPage />}{page === 'developer' && <DeveloperPage />}
         </>}
       </AppShell>

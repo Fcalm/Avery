@@ -1,6 +1,6 @@
 ---
 name: boss-deliver-workflow
-description: Workflow for delivering job applications on Boss直聘 (BOSS Zhipin) via browser automation. Use ONLY when BOTH conditions are met — (1) the task explicitly targets Boss直聘 (BOSS直聘 / BOSS Zhipin), AND (2) the user wants to deliver/apply to jobs (投简历, 投递, batch-deliver, send greeting messages 打招呼语, or 边找边投). Do NOT trigger for general job-search advice, resume writing, or delivery on any other platform (猎聘, 智联招聘, 前程无忧, LinkedIn, etc.).
+description: Workflow for handling recruiting conversations and applications on BOSS Zhipin, including preparing an unsent greeting in an existing conversation and delivering applications when authorized. Use only when the user explicitly targets BOSS Zhipin.
 metadata:
   avery:
     scenarios:
@@ -11,7 +11,11 @@ metadata:
 
 Deliver job applications on Boss直聘 using browser automation. There are two delivery scenarios, and both share the same chat-page delivery steps after entering the conversation.
 
-Keep the authorized Chrome process running and the BOSS account logged in. Avery activates its dedicated BOSS task tab before mouse actions, so the user does not need to keep Chrome in the foreground. If the browser disconnects, ask the user to reopen the logged-in BOSS page and authorize the connection again before retrying.
+Keep the configured browser running and the BOSS account logged in. Avery uses its authorized task page. If the browser disconnects, reobserve the authorized page after the connection is restored.
+
+## Unsent draft in an existing conversation
+
+Use this branch when the user asks to stop before sending. From the observed conversation list, use `BrowserRunScript` with structured `click` and `snapshot` steps for the identified row. Verify the recipient and the empty composer. Then batch `fill` with the authorized message and `snapshot` to verify the retained text. Do not overwrite an existing draft without authorization. Stop after readback. Do not press Enter, click Send or Start Chat, activate a quick reply, change greeting settings, or call `ContactBossJobs`. The delivery workflow below applies only to authorized delivery.
 
 ## Step 0: Mandatory prerequisite — set up the greeting message and 常用语 on the 消息通知 page
 

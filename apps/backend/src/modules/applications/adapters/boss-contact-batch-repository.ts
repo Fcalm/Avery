@@ -1,4 +1,4 @@
-import { GetNow, WriteAudit } from './helpers';
+import { GetNow, WriteAudit } from '../../../infra/sqlite/helpers';
 
 /** BOSS 联系批次的持久检查点；消息正文只存在冻结计划中，不写普通日志。 */
 export class BossContactBatchRepository {

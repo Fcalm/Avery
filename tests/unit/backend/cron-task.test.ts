@@ -1,30 +1,22 @@
 import Database from 'better-sqlite3';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CronOccurrenceAt } from '../../../apps/backend/src/electron/backend/cron-schedule';
-import { CronTaskRepository } from '../../../apps/backend/src/electron/repositories/cron-task-repository';
+import { CronOccurrenceAt } from '../../../apps/backend/src/modules/automation/domain/cron-schedule';
+import { CronTaskRepository } from '../../../apps/backend/src/modules/automation/adapters/cron-task-repository';
 
 function CreateRepository() {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE audit_events(id TEXT PRIMARY KEY,actor_type TEXT,action TEXT,entity_type TEXT,entity_id TEXT,metadata_json TEXT,created_at INTEGER);
-    CREATE TABLE conversations(id TEXT PRIMARY KEY);
+    CREATE TABLE conversations(id TEXT PRIMARY KEY, archived INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE cron_tasks(id TEXT PRIMARY KEY,title TEXT NOT NULL,message TEXT NOT NULL,scenario_id TEXT NOT NULL,resume_id TEXT,browser_authorized INTEGER NOT NULL DEFAULT 0,browser_task_grant_json TEXT,schedule_json TEXT NOT NULL,state TEXT NOT NULL,consumed_occurrences INTEGER NOT NULL,total_occurrences INTEGER NOT NULL,next_run_at INTEGER,revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,cancelled_at INTEGER);
     CREATE TABLE cron_runs(id TEXT PRIMARY KEY,cron_task_id TEXT NOT NULL REFERENCES cron_tasks(id),occurrence INTEGER NOT NULL,scheduled_at INTEGER NOT NULL,state TEXT NOT NULL,reason TEXT,conversation_id TEXT REFERENCES conversations(id),started_at INTEGER,completed_at INTEGER,created_at INTEGER NOT NULL,UNIQUE(cron_task_id,occurrence));
   `);
+  db.exec(readFileSync(new URL('../../../migrations/business/v21-cron-task-execution.sql', import.meta.url), 'utf8'));
   return { db, repository: new CronTaskRepository(db) };
 }
 
 describe('CronTask 调度与领取', () => {
-  const SearchGrant = {
-    mode: 'personal_browser_extension' as const,
-    purpose: 'job_search' as const,
-    allowNavigation: true,
-    allowFormFill: false,
-    allowFileUpload: false,
-    allowExternalSend: false,
-    resourceIds: ['resume:resume-1'],
-    grantedAt: '2026-09-23T02:00:00.000Z',
-  };
   it('按 IANA 本地日历跨 DST 保持 09:00，而不是固定增加 24 小时', () => {
     const schedule = { type: 'daily' as const, startAt: '2026-03-07T09:00:00-05:00', timeZone: 'America/New_York', intervalDays: 1, occurrences: 3 };
     const first = CronOccurrenceAt(schedule, 1)!;
@@ -39,6 +31,13 @@ describe('CronTask 调度与领取', () => {
     expect(labels).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Mon', 'Tue']);
   });
 
+  it('长周期保留首周的部分执行日，并支持表单允许的完整次数范围', () => {
+    const schedule = { type: 'weekly' as const, startAt: '2030-01-02T09:30:00Z', timeZone: 'UTC', daysOfWeek: ['monday', 'friday'] as const, intervalWeeks: 52, occurrences: 3650 };
+    expect(CronOccurrenceAt(schedule, 1)).toBe(Date.parse('2030-01-04T09:30:00Z'));
+    expect(CronOccurrenceAt(schedule, 2)).toBe(Date.parse('2030-12-30T09:30:00Z'));
+    expect(CronOccurrenceAt(schedule, 3650)).toBeGreaterThan(Date.UTC(3800, 0, 1));
+  });
+
   it('纯岗位搜索的投递任务允许不绑定简历', () => {
     const { db, repository } = CreateRepository();
     const task = repository.Create({
@@ -46,42 +45,26 @@ describe('CronTask 调度与领取', () => {
       schedule: { type: 'once', executeAt: '2030-01-01T09:00:00+08:00', timeZone: 'Asia/Shanghai' },
     });
 
-    expect(task).toMatchObject({ scenarioId: 'application', browserAuthorized: false });
+    expect(task).toMatchObject({ scenarioId: 'application' });
     expect(task).not.toHaveProperty('resumeId');
     db.close();
   });
 
-  it('只接受 Host 在创建确认后授予的投递任务浏览器权限，并允许持久撤销', () => {
-    const { db, repository } = CreateRepository();
-    const input = {
-      title: '定时读取 BOSS', message: '搜索岗位', scenarioId: 'application',
-      schedule: { type: 'once', executeAt: '2030-01-01T09:00:00+08:00', timeZone: 'Asia/Shanghai' },
-    };
-    const task = repository.Create(input, { resumeId: 'resume-1', browserTaskGrant: SearchGrant });
-    expect(task).toMatchObject({ browserAuthorized: true, browserTaskGrant: SearchGrant, revision: 1 });
-    expect(repository.RevokeBrowserAuthorization(task.id)).toMatchObject({ browserAuthorized: false, browserTaskGrant: { purpose: 'job_search' }, revision: 2 });
-    expect(repository.Read(task.id)?.browserTaskGrant.revokedAt).toMatch(/Z$/);
-    expect(() => repository.Create({ ...input, title: '本地任务', scenarioId: 'default' }, { browserTaskGrant: SearchGrant })).toThrow(/cannot receive browser authorization/);
-    db.close();
-  });
-
-  it('旧 browser_authorized 布尔值不会自动升级为 BrowserTaskGrant', () => {
-    const { db, repository } = CreateRepository();
-    db.prepare('INSERT INTO cron_tasks(id,title,message,scenario_id,resume_id,browser_authorized,browser_task_grant_json,schedule_json,state,consumed_occurrences,total_occurrences,next_run_at,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run('legacy', '旧任务', '读取岗位', 'application', null, 1, null, JSON.stringify({ type: 'once', executeAt: '2030-01-01T09:00:00+08:00', timeZone: 'Asia/Shanghai' }), 'active', 0, 1, Date.parse('2030-01-01T01:00:00Z'), 1, Date.now(), Date.now());
-    expect(repository.Read('legacy')).toMatchObject({ browserAuthorized: false });
-    expect(repository.Read('legacy')).not.toHaveProperty('browserTaskGrant');
-    db.close();
-  });
-
-  it('浏览器任务正文改变时要求重新确认 Grant，标题和调度仍可更新', () => {
+  it('旧权限记录不再影响任务编辑与调度，简历绑定保留', () => {
     const { db, repository } = CreateRepository();
     const task = repository.Create({
       title: '搜索岗位', message: '只读取岗位', scenarioId: 'application',
       schedule: { type: 'once', executeAt: '2030-01-01T09:00:00+08:00', timeZone: 'Asia/Shanghai' },
-    }, { browserTaskGrant: SearchGrant });
-    expect(() => repository.Update({ cronTaskId: task.id, message: '改为投递岗位' })).toThrow(/requires a new confirmed task/);
-    expect(repository.Update({ cronTaskId: task.id, title: '新的标题' })).toMatchObject({ title: '新的标题', browserAuthorized: true });
+    }, { resumeId: 'resume-1' });
+    db.prepare('UPDATE cron_tasks SET browser_authorized=1,browser_task_grant_json=? WHERE id=?')
+      .run(JSON.stringify({ mode: 'personal_browser_extension', purpose: 'job_search', allowNavigation: true, allowFormFill: false, allowFileUpload: false, allowExternalSend: false, resourceIds: [], grantedAt: '2026-09-23T02:00:00.000Z' }), task.id);
+
+    expect(repository.Update({ cronTaskId: task.id, message: '在 BOSS 搜索产品岗位' }))
+      .toMatchObject({ id: task.id, revision: 2, message: '在 BOSS 搜索产品岗位', resumeId: 'resume-1' });
+    const [claim] = repository.ClaimDue(Date.parse('2030-01-01T01:00:00Z'));
+    expect(claim.task).toMatchObject({ id: task.id, message: '在 BOSS 搜索产品岗位', resumeId: 'resume-1' });
+    expect(claim.task).not.toHaveProperty('browserAuthorized');
+    expect(claim.task).not.toHaveProperty('browserTaskGrant');
     db.close();
   });
 
@@ -118,6 +101,29 @@ describe('CronTask 调度与领取', () => {
     expect(repository.RecoverInterruptedRuns()).toBe(1);
     expect(repository.ListRuns(task.id)[0]).toMatchObject({ state: 'needsAttention', reason: 'application_restarted' });
     expect(repository.Read(task.id)?.state).toBe('completed');
+    db.close();
+  });
+
+  it('保存执行配置，复用最近的可用会话并在删除任务后保留执行记录', () => {
+    const { db, repository } = CreateRepository();
+    const execution = { resultMode: 'same', model: { provider: 'MIMO', name: 'mimo-test' }, reasoningEffort: 'high' };
+    const task = repository.Create({ title: '每日报告', message: '汇总', scenarioId: 'default', execution, schedule: { type: 'daily', startAt: '2030-01-01T09:00:00Z', timeZone: 'UTC', intervalDays: 1, occurrences: 3 } });
+    expect(repository.Read(task.id)?.execution).toEqual(execution);
+    const [first] = repository.ClaimDue(Date.parse('2030-01-01T09:00:00Z'));
+    expect(first.conversationId).toBeUndefined();
+    db.prepare('INSERT INTO conversations(id) VALUES(?)').run('result-1');
+    repository.AttachConversation(first.run.id, 'result-1');
+    repository.FinishRun(first.run.id, 'completed');
+    expect(repository.ListWithLatestRuns()).toMatchObject([{ id: task.id, conversationId: 'result-1', latestRun: { state: 'completed' } }]);
+    const [second] = repository.ClaimDue(Date.parse('2030-01-02T09:00:00Z'));
+    expect(second.conversationId).toBe('result-1');
+    repository.FinishRun(second.run.id, 'completed');
+    db.prepare('UPDATE conversations SET archived=1 WHERE id=?').run('result-1');
+    expect(repository.ClaimDue(Date.parse('2030-01-03T09:00:00Z'))[0].conversationId).toBeUndefined();
+    expect(() => repository.Delete(task.id, task.revision + 1)).toThrow();
+    repository.Delete(task.id, task.revision);
+    expect(repository.ListWithLatestRuns()).toEqual([]);
+    expect(repository.ListRuns(task.id)).toHaveLength(3);
     db.close();
   });
 });

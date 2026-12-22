@@ -59,10 +59,10 @@ beforeEach(() => { windows = []; channels.events.clear(); channels.invokes.clear
 afterEach(() => { services.splice(0).forEach(service => service.Stop()); vi.useRealTimers(); });
 
 describe('桌面完成通知生命周期', () => {
-  it('在应用所在显示器右下角显示紧凑白底窗口，不抢焦点且只加载通知专用 preload', async () => {
+  it('在应用所在显示器右下角显示白色卡片，透明圆角窗口不抢焦点且只加载通知专用 preload', async () => {
     const f = Fixture(); f.service.Show(notice);
     await vi.waitFor(() => expect(windows[0]?.showInactive).toHaveBeenCalledTimes(1));
-    expect(windows[0].options).toMatchObject({ x: 2964, y: 780, width: 380, height: 104, backgroundColor: '#ffffff', skipTaskbar: true, focusable: false,
+    expect(windows[0].options).toMatchObject({ x: 2964, y: 780, width: 380, height: 104, transparent: true, backgroundColor: '#00000000', skipTaskbar: true, focusable: false,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, autoplayPolicy: 'no-user-gesture-required' } });
     expect((windows[0].options.webPreferences as object)).toHaveProperty('preload', '/electron/task-notice-preload.cjs');
     expect(f.parent.focus).not.toHaveBeenCalled();

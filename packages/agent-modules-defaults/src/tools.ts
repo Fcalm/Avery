@@ -241,66 +241,28 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: (input) => [`skill:${String(input?.skillId ?? '').toLowerCase()}`],
     },
     {
-      definition: CreateDefinition('CreateCronTask', 'Create a scheduled Agent task from Work. Use only after the user explicitly asks for future or recurring execution. Use scenarioId=application (Work) for job search, browser operations or persistent changes; use default (Chat) only for read-only local questions and summaries. Unattended Work cannot edit resumes or profiles. Under fully_trusted, creation proceeds without confirmation; other modes require confirmation of the unattended-execution warning. Creating a Work task freezes its task-scoped personal-browser authorization; the browser must still be connected and logged in when each browser run starts.', {
+      definition: CreateDefinition('CreateCronTask', 'Create a scheduled Agent task from Work. Use only after the user explicitly asks for future or recurring execution. Use scenarioId=application (Work) for job search, browser operations or persistent changes; use default (Chat) only for read-only local questions and summaries. Unattended Work cannot edit resumes or profiles. Under fully_trusted, creation proceeds without confirmation; other modes require confirmation of the unattended-execution warning. Browser work uses the selected browser. Login, site verification, and actions requiring confirmation may need user takeover.', {
         type: 'object', properties: {
           title: { type: 'string', minLength: 1, maxLength: 200 }, message: { type: 'string', minLength: 1, maxLength: 20000 },
           scenarioId: { type: 'string', enum: ['default', 'application'], description: 'Execution scenario: application means Work, for job search, browser operations and persistent changes; default means Chat, for read-only local questions and summaries. Unattended Work cannot edit resumes or profiles.' },
-          schedule: {
-            description: 'Execution schedule. Pass a JSON object, not a string containing JSON. Use exact property names, double-quoted strings, and no trailing commas. Choose exactly one shape according to type. Valid JSON examples: once = {"type":"once","executeAt":"2026-09-24T09:00:00+08:00","timeZone":"Asia/Shanghai"}; daily = {"type":"daily","startAt":"2026-09-24T09:00:00+08:00","timeZone":"Asia/Shanghai","intervalDays":1,"occurrences":7}; weekly workdays = {"type":"weekly","startAt":"2026-09-28T09:00:00+08:00","timeZone":"Asia/Shanghai","daysOfWeek":["monday","tuesday","wednesday","thursday","friday"],"intervalWeeks":1,"occurrences":10}.',
-            oneOf: [
-              {
-                type: 'object',
-                description: 'One-time schedule. The task executes once at executeAt. Valid JSON object: {"type":"once","executeAt":"2026-09-24T09:00:00+08:00","timeZone":"Asia/Shanghai"}.',
-                properties: {
-                  type: { const: 'once', description: 'Schedule type for a task that executes exactly once. Use the literal value once.' },
-                  executeAt: { type: 'string', description: 'Future execution date and time in ISO 8601/RFC 3339 format, including a UTC offset. Example: 2026-09-24T09:00:00+08:00 for 09:00 in China, or 2026-09-24T01:00:00Z for 01:00 UTC.' },
-                  timeZone: { type: 'string', description: 'IANA time-zone name used to interpret and display the schedule; do not use an abbreviation or UTC offset. Examples: Asia/Shanghai, America/New_York, or UTC.' },
-                },
-                required: ['type', 'executeAt', 'timeZone'], additionalProperties: false,
-              },
-              {
-                type: 'object',
-                description: 'Daily interval schedule. The first execution is startAt, followed by another execution every intervalDays until occurrences total executions have been consumed. Valid JSON object: {"type":"daily","startAt":"2026-09-24T09:00:00+08:00","timeZone":"Asia/Shanghai","intervalDays":1,"occurrences":7}.',
-                properties: {
-                  type: { const: 'daily', description: 'Schedule type for a task that repeats every N calendar days. Use the literal value daily.' },
-                  startAt: { type: 'string', description: 'Future date and time of the first execution in ISO 8601/RFC 3339 format, including a UTC offset. Example: 2026-09-24T09:00:00+08:00.' },
-                  timeZone: { type: 'string', description: 'IANA time-zone name used for the recurring local time and daylight-saving rules; do not use an abbreviation or UTC offset. Examples: Asia/Shanghai or America/New_York.' },
-                  intervalDays: { type: 'integer', minimum: 1, maximum: 365, description: 'Number of calendar days between executions. Use 1 for every day, 2 for every other day, and so on. Omit only when the intended value is the default of 1.' },
-                  occurrences: { type: 'integer', minimum: 1, maximum: 3650, description: 'Total number of executions, including the first execution; this is not a number of days or an end date. Example: use 7 to execute exactly seven times.' },
-                },
-                required: ['type', 'startAt', 'timeZone', 'occurrences'], additionalProperties: false,
-              },
-              {
-                type: 'object',
-                description: 'Weekly schedule. The task executes on each selected weekday, repeating every intervalWeeks, until occurrences total executions have been consumed. Valid JSON object: {"type":"weekly","startAt":"2026-09-28T09:00:00+08:00","timeZone":"Asia/Shanghai","daysOfWeek":["monday","tuesday","wednesday","thursday","friday"],"intervalWeeks":1,"occurrences":10}.',
-                properties: {
-                  type: { const: 'weekly', description: 'Schedule type for selected weekdays. Use the literal value weekly.' },
-                  startAt: { type: 'string', description: 'Future date and time that anchors the first eligible execution and supplies the recurring local clock time, in ISO 8601/RFC 3339 format with a UTC offset. Example: 2026-09-28T09:00:00+08:00.' },
-                  timeZone: { type: 'string', description: 'IANA time-zone name used for weekday, local time, and daylight-saving calculations; do not use an abbreviation or UTC offset. Examples: Asia/Shanghai or America/New_York.' },
-                  daysOfWeek: {
-                    type: 'array', minItems: 1, maxItems: 7, uniqueItems: true,
-                    description: 'Unique lowercase English weekdays on which the task executes. Example for workdays: ["monday", "tuesday", "wednesday", "thursday", "friday"].',
-                    items: { type: 'string', enum: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'], description: 'A lowercase English weekday name.' },
-                  },
-                  intervalWeeks: { type: 'integer', minimum: 1, maximum: 52, description: 'Number of weeks between active weekly cycles. Use 1 for every week, 2 for every other week, and so on. Omit only when the intended value is the default of 1.' },
-                  occurrences: { type: 'integer', minimum: 1, maximum: 3650, description: 'Total number of executions across all selected weekdays, including the first execution; this is not a number of weeks. Example: Monday through Friday for two weeks requires 10 occurrences.' },
-                },
-                required: ['type', 'startAt', 'timeZone', 'daysOfWeek', 'occurrences'], additionalProperties: false,
-              },
-            ],
-          },
+          schedule: CronScheduleParameters,
         }, required: ['title', 'message', 'scenarioId', 'schedule'], additionalProperties: false,
       }),
       timeoutMs: 10000, isConcurrencySafe: false, sideEffect: 'local_write', risk: 'high', confirmation: 'scenario_policy', idempotency: 'required',
       resourceKeys: () => ['cron:tasks'],
     },
     {
-      definition: CreateDefinition('ReadCronTask', 'Read scheduled Agent tasks and optionally one task run history.', { type: 'object', properties: { cronTaskId: { type: 'string', minLength: 1, maxLength: 200 }, includeRuns: { type: 'boolean' } }, additionalProperties: false }),
+      definition: CreateDefinition('ReadCronTask', 'Read scheduled tasks and their execution records. Use to inspect existing schedules, task states or execution results.', { type: 'object', properties: { cronTaskId: { type: 'string', minLength: 1, maxLength: 200, description: 'Omit to list tasks. Otherwise use an existing task id.' }, includeRuns: { type: 'boolean', description: 'Include task history for one id, or the latest run per task in a list.' } }, additionalProperties: false }),
       timeoutMs: 10000, isConcurrencySafe: true, sideEffect: 'none', risk: 'low', confirmation: 'never', idempotency: 'not_needed', resourceKeys: () => ['cron:tasks'],
     },
     {
-      definition: CreateDefinition('UpdateCronTask', 'Update, pause, or resume an existing scheduled Agent task. Total occurrences cannot be lower than the number already consumed.', {
-        type: 'object', properties: { cronTaskId: { type: 'string', minLength: 1, maxLength: 200 }, title: { type: 'string', minLength: 1, maxLength: 200 }, message: { type: 'string', minLength: 1, maxLength: 20000 }, state: { type: 'string', enum: ['active', 'paused'] }, schedule: { type: 'object' } }, required: ['cronTaskId'], additionalProperties: false,
+      definition: CreateDefinition('UpdateCronTask', 'Modify the content, schedule or active state of an existing scheduled task. Use when the user asks to adjust, pause or resume a task.', {
+        type: 'object', properties: {
+          cronTaskId: { type: 'string', minLength: 1, maxLength: 200, description: 'Existing task id from ReadCronTask.' },
+          title: { type: 'string', minLength: 1, maxLength: 200 },
+          message: { type: 'string', minLength: 1, maxLength: 20000, description: 'Replacement task instructions. Omitted fields keep their current values.' },
+          state: { type: 'string', enum: ['active', 'paused'] }, schedule: CronScheduleParameters,
+        }, required: ['cronTaskId'], anyOf: ['title', 'message', 'state', 'schedule'].map((name) => ({ required: [name] })), additionalProperties: false,
       }),
       timeoutMs: 10000, isConcurrencySafe: false, sideEffect: 'local_write', risk: 'medium', confirmation: 'scenario_policy', idempotency: 'required', resourceKeys: (input) => [`cron:tasks:${String(input?.cronTaskId ?? '')}`],
     },
@@ -653,7 +615,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
   /** 导出当前绑定版本并把返回的资源 ID 授权给本轮后续上传工具。 */
   async function ExportResumeFile(context: ToolContext, callId: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     if (!context.ports.resumeExport || !context.boundResume) return CreateToolResult(callId, { ok: false, code: 'RESUME_EXPORT_UNAVAILABLE', message: 'Resume file export is unavailable.' });
-    if (context.unattended) return CreateToolResult(callId, { ok: false, code: 'BROWSER_CRON_SCOPE_DENIED', message: 'Scheduled runs cannot create new upload file grants. Prepare and authorize a persistent file when creating the task.' }, { disposition: 'pause' });
+    if (context.unattended) return CreateToolResult(callId, { ok: false, code: 'TOOL_NOT_ALLOWED', message: 'Resume file export for upload requires an interactive run.' }, { disposition: 'pause' });
     const format = args.format === 'png' ? 'png' : 'pdf';
     const idempotencyKey = CreateIdempotencyKey(context, 'ExportResumeFile', HashArguments({ callId, resumeId: context.boundResume.id, revision: context.boundResume.revision, format }));
     const ledger = await StartLedger(context, 'ExportResumeFile', { format }, idempotencyKey);
@@ -1204,18 +1166,14 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
   async function ContactBossJobs(context: ToolContext, callId: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
     const service = context.ports.bossContact;
     if (!service) return CreateToolResult(callId, { ok: false, code: 'RESOURCE_NOT_AUTHORIZED', message: 'BOSS contact automation is unavailable in the current Host.' });
-    const grant = context.browserTaskGrant;
-    if (context.unattended && (!grant || grant.revokedAt || grant.purpose !== 'boss_contact' || !grant.allowNavigation || !grant.allowFormFill || !grant.allowExternalSend)) {
-      return CreateToolResult(callId, { ok: false, code: 'BROWSER_CRON_SCOPE_DENIED', message: 'This CronTask BrowserTaskGrant does not allow BOSS contact.' }, { disposition: 'pause' });
-    }
-    if (context.unattended && typeof args.imageAssetId === 'string' && (!grant?.allowFileUpload || !grant.resourceIds.includes(`file:${args.imageAssetId}`))) {
-      return CreateToolResult(callId, { ok: false, code: 'BROWSER_CRON_SCOPE_DENIED', message: 'This CronTask BrowserTaskGrant does not allow the requested image resource.' }, { disposition: 'pause' });
+    if (context.unattended) {
+      return CreateToolResult(callId, { ok: false, code: 'CONFIRMATION_REQUIRED', message: 'Sending BOSS messages requires user takeover from a scheduled run.' }, { disposition: 'pause' });
     }
     const items = args.items as Array<{ jobId: string; message: { mode: 'first_quick_phrase' } | { mode: 'custom'; text: string } }>;
     if (new Set(items.map((item) => item.jobId)).size !== items.length) return CreateToolResult(callId, { ok: false, code: 'INVALID_TOOL_ARGUMENTS', message: 'ContactBossJobs jobId values must be unique.' });
     let proposal: BrowserActionProposal;
     try {
-      proposal = await service.Prepare({ sessionId: context.sessionId, items, ...(typeof args.imageAssetId === 'string' ? { imageAssetId: args.imageAssetId } : {}), authorizedAssetIds: context.attachments.map((item) => item.path), resume: context.boundResume!, unattended: context.unattended });
+      proposal = await service.Prepare({ sessionId: context.sessionId, items, ...(typeof args.imageAssetId === 'string' ? { imageAssetId: args.imageAssetId } : {}), authorizedAssetIds: context.attachments.map((item) => item.path), resume: context.boundResume! });
     } catch (error) {
       const value = error as { code?: unknown; message?: unknown };
       return CreateToolResult(callId, { ok: false, code: typeof value.code === 'string' ? value.code : 'BOSS_JOB_NOT_ELIGIBLE', message: typeof value.message === 'string' ? value.message : 'The BOSS contact batch could not be prepared.' });
@@ -1227,7 +1185,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
     }
     if (context.signal?.aborted) return CreateToolResult(callId, { ok: false, code: 'CANCELLED', message: 'Tool execution was cancelled before the contact batch started.' });
     const idempotencyKey = CreateIdempotencyKey(context, 'ContactBossJobs', proposal.proposalHash);
-    const requiresConfirmation = !context.unattended && (context.confirmationMode !== 'fully_trusted' || typeof args.imageAssetId === 'string');
+    const requiresConfirmation = context.confirmationMode !== 'fully_trusted' || typeof args.imageAssetId === 'string';
     if (requiresConfirmation) {
       if (!context.pendingBrowserActions) return CreateToolResult(callId, { ok: false, code: 'BROWSER_CONFIRMATION_UNAVAILABLE', message: 'BOSS batch confirmation storage is unavailable.' }, { disposition: 'pause' });
       const confirmationId = `browser-confirmation-${randomUUID()}`;
@@ -1360,7 +1318,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       const siteRisk = code === 'BROWSER_SITE_RISK_DETECTED';
       const visibleRequired = code === 'BROWSER_SITE_VISIBLE_REQUIRED';
       const extensionRequired = ['BROWSER_EXTENSION_STALE', 'BROWSER_EXTENSION_REQUIRED', 'BROWSER_EXTENSION_DISCONNECTED'].includes(code);
-      const personalBrowserRequired = ['BROWSER_EGO_UNAVAILABLE', 'BROWSER_TASK_RETIRED', 'BROWSER_EXISTING_BROWSER_UNAVAILABLE', 'BROWSER_EXISTING_BROWSER_PERMISSION_REQUIRED', 'BROWSER_BOSS_TAB_REQUIRED', 'BROWSER_USER_BROWSER_INTERACTIVE_ONLY', 'BROWSER_CRON_ACCESS_REQUIRED', 'BROWSER_CRON_SCOPE_DENIED'].includes(code);
+      const personalBrowserRequired = ['BROWSER_EGO_UNAVAILABLE', 'BROWSER_TASK_RETIRED', 'BROWSER_EXISTING_BROWSER_UNAVAILABLE', 'BROWSER_EXISTING_BROWSER_PERMISSION_REQUIRED', 'BROWSER_BOSS_TAB_REQUIRED', 'BROWSER_USER_BROWSER_INTERACTIVE_ONLY'].includes(code);
       if (siteRisk && !context.unattended) {
         context.emit({
           type: 'browser_user_action', requestId: context.requestId,
@@ -1434,6 +1392,10 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
     const hasExternalEffect = meta?.sideEffect === 'external_action' && !(toolName === 'BrowserFillForm' && (args.mode ?? 'plan') === 'plan');
     // 仅对用户指定的上传和按键免确认；提交、协议等其他动作仍遵守强制确认策略。
     const trustedWithoutConfirmation = context.confirmationMode === 'fully_trusted' && ['BrowserUploadFile', 'BrowserPressKey'].includes(toolName);
+    // 无人值守运行无交互确认通道。提交、协议及可能触发提交的 Enter 交还用户处理。
+    if (context.unattended && hasExternalEffect && (proposal.forceConfirmation || meta?.confirmation === 'always')) {
+      return CreateToolResult(callId, { ok: false, code: 'CONFIRMATION_REQUIRED', message: 'This browser action requires user takeover from a scheduled run.' }, { disposition: 'pause' });
+    }
     const requiresConfirmation = hasExternalEffect && !context.unattended && !trustedWithoutConfirmation && (
       proposal.forceConfirmation
       || meta?.confirmation === 'always'

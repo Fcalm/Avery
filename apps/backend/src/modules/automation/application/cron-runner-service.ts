@@ -6,12 +6,13 @@ const BusyDeadlineMs = 30 * 60_000;
 
 /**
  * Cron Runner 只在 Backend 内部调用 AgentHost.SendScheduled，Renderer 无法伪造 unattended。
- * 每个 occurrence 先原子 claim，再创建独立会话并自行持久化流式最终文本，因此无窗口时同样完整。
+ * 每个 occurrence 先原子 claim，再按结果会话策略自行持久化流式最终文本，因此无窗口时同样完整。
  */
 export class CronRunnerService {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private busySince: number | null = null;
+  private wakeQueue: Promise<void> = Promise.resolve();
 
   constructor(private readonly input: { business: any; agent: any; syncOsWake: (nextRunAt: number | null) => Promise<unknown> | unknown; emit?: (event: unknown) => void }) {}
 
@@ -23,10 +24,15 @@ export class CronRunnerService {
   Close(): void { if (this.timer) clearTimeout(this.timer); this.timer = null; }
 
   /** 同步 OS 唤醒后在当前存活进程内也设置最近计时器，避免必须重启应用才能触发。 */
-  async Sync(): Promise<void> {
-    const nextRunAt = (await this.input.business.GetEarliestCronRunAt())?.nextRunAt ?? null;
-    this.Arm(nextRunAt);
-    await this.input.syncOsWake(nextRunAt);
+  Sync(): Promise<void> {
+    // 以写入顺序同步系统唤醒，避免旧请求后完成而覆盖新的计划。
+    const sync = this.wakeQueue.then(async () => {
+      const nextRunAt = (await this.input.business.GetEarliestCronRunAt())?.nextRunAt ?? null;
+      this.Arm(nextRunAt);
+      await this.input.syncOsWake(nextRunAt);
+    });
+    this.wakeQueue = sync.catch(() => undefined);
+    return sync;
   }
 
   Arm(nextRunAt: number | null): void {
@@ -73,13 +79,13 @@ export class CronRunnerService {
   }
 
   private async ExecuteClaim(claim: any, summary: { completed: number; needsAttention: number; failed: number }): Promise<void> {
-    const conversationId = `cron-conversation-${randomUUID()}`;
+    const conversationId = claim.conversationId ?? `cron-conversation-${randomUUID()}`;
     const requestId = `cron-request-${randomUUID()}`;
     const replyId = `reply-${requestId}`;
     const dateLabel = new Intl.DateTimeFormat('zh-CN', { timeZone: claim.task.schedule.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(claim.run.scheduledAt));
     try {
       // 定时任务会话同样要定格场景：侧栏据此显示「工作」而非默认「聊天」；无人值守运行不绑定项目目录。
-      await this.input.business.CreateConversation({ id: conversationId, title: `${claim.task.title} · ${dateLabel}`.slice(0, 300), scenarioId: claim.task.scenarioId });
+      if (!claim.conversationId) await this.input.business.CreateConversation({ id: conversationId, title: `${claim.task.title} · ${dateLabel}`.slice(0, 300), scenarioId: claim.task.scenarioId });
       await this.input.business.AppendConversationMessages(conversationId, [
         { id: `message-${randomUUID()}`, role: 'user', content: claim.task.message },
         { id: replyId, role: 'assistant', content: '', thinkingContent: '' },
@@ -88,7 +94,8 @@ export class CronRunnerService {
       const result = await this.input.agent.SendScheduled({
         requestId, sessionId: conversationId, content: claim.task.message, scenarioId: claim.task.scenarioId,
         cronTaskId: claim.task.id,
-        ...(claim.task.browserTaskGrant ? { browserTaskGrant: claim.task.browserTaskGrant } : {}),
+        ...(claim.task.execution?.model ? { provider: claim.task.execution.model.provider, model: claim.task.execution.model.name } : {}),
+        ...(claim.task.execution?.reasoningEffort ? { reasoningEffort: claim.task.execution.reasoningEffort } : {}),
         ...(claim.task.resumeId ? { resumeId: claim.task.resumeId } : {}),
       });
       const needsAttention = result.needsAttention === true || ['waiting_user_input', 'waiting_confirmation', 'paused'].includes(result.terminal);

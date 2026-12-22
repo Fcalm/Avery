@@ -4,7 +4,6 @@ export const CronTaskScenarioSchema = z.enum(['default', 'application']);
 export const CronTaskStateSchema = z.enum(['active', 'paused', 'completed', 'cancelled']);
 export const CronRunStateSchema = z.enum(['running', 'completed', 'failed', 'missed', 'needsAttention']);
 export const CronDayOfWeekSchema = z.enum(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']);
-export const BrowserTaskGrantPurposeSchema = z.enum(['job_search', 'job_application', 'boss_contact']);
 
 const DateTime = z.string().datetime({ offset: true });
 const TimeZone = z.string().min(1).max(100).refine((value) => {
@@ -24,11 +23,24 @@ export const CronScheduleSchema = z.discriminatedUnion('type', [
   }).strict(),
 ]);
 
+const CronTaskExecutionSchema = z.object({
+  resultMode: z.enum(['new', 'same']),
+  model: z.object({ provider: z.enum(['DeepSeek', 'Z.AI', 'MIMO', '自定义']), name: z.string().trim().min(1).max(200) }).strict().optional(),
+  reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+}).strict();
+
 export const CreateCronTaskSchema = z.object({
   title: z.string().trim().min(1).max(200),
   message: z.string().trim().min(1).max(20000),
   scenarioId: CronTaskScenarioSchema,
   schedule: CronScheduleSchema,
+  execution: CronTaskExecutionSchema.optional(),
+}).strict();
+
+/** 自动化页面可在创建时绑定已有简历。 */
+export const CreateManualCronTaskSchema = z.object({
+  task: CreateCronTaskSchema,
+  resumeId: z.string().min(1).max(200).optional(),
 }).strict();
 
 export const UpdateCronTaskSchema = z.object({
@@ -36,8 +48,9 @@ export const UpdateCronTaskSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   message: z.string().trim().min(1).max(20000).optional(),
   schedule: CronScheduleSchema.optional(),
+  execution: CronTaskExecutionSchema.optional(),
   state: z.enum(['active', 'paused']).optional(),
-}).strict().refine((value) => value.title !== undefined || value.message !== undefined || value.schedule !== undefined || value.state !== undefined, 'At least one update is required.');
+}).strict().refine((value) => value.title !== undefined || value.message !== undefined || value.schedule !== undefined || value.execution !== undefined || value.state !== undefined, 'At least one update is required.');
 
 export const ReadCronTaskSchema = z.object({
   cronTaskId: z.string().min(1).max(200).optional(),
@@ -46,25 +59,13 @@ export const ReadCronTaskSchema = z.object({
 
 export const DeleteCronTaskSchema = z.object({ cronTaskId: z.string().min(1).max(200) }).strict();
 
-export const BrowserTaskGrantSchema = z.object({
-  mode: z.literal('personal_browser_extension'),
-  purpose: BrowserTaskGrantPurposeSchema,
-  allowNavigation: z.boolean(),
-  allowFormFill: z.boolean(),
-  allowFileUpload: z.boolean(),
-  allowExternalSend: z.boolean(),
-  resourceIds: z.array(z.string().trim().min(1).max(500)).max(200).refine((ids) => new Set(ids).size === ids.length, 'Duplicate resource IDs are not allowed.'),
-  grantedAt: DateTime,
-  revokedAt: DateTime.optional(),
-}).strict();
-
 export type CronSchedule = z.infer<typeof CronScheduleSchema>;
 export type CreateCronTaskInput = z.infer<typeof CreateCronTaskSchema>;
+export type CreateManualCronTaskInput = z.infer<typeof CreateManualCronTaskSchema>;
+export type CronTaskExecution = z.infer<typeof CronTaskExecutionSchema>;
 export type UpdateCronTaskInput = z.infer<typeof UpdateCronTaskSchema>;
 export type CronTaskState = z.infer<typeof CronTaskStateSchema>;
 export type CronRunState = z.infer<typeof CronRunStateSchema>;
-export type BrowserTaskGrantPurpose = z.infer<typeof BrowserTaskGrantPurposeSchema>;
-export type BrowserTaskGrant = z.infer<typeof BrowserTaskGrantSchema>;
 
 export interface CronTaskDto {
   id: string;
@@ -72,11 +73,8 @@ export interface CronTaskDto {
   message: string;
   scenarioId: 'default' | 'application';
   resumeId?: string;
-  /** @deprecated 仅供旧 UI 兼容；授权事实必须读取 browserTaskGrant。 */
-  browserAuthorized: boolean;
-  /** 创建确认时冻结的任务级个人浏览器授权；旧任务默认不存在。 */
-  browserTaskGrant?: BrowserTaskGrant;
   schedule: CronSchedule;
+  execution?: CronTaskExecution;
   state: CronTaskState;
   consumedOccurrences: number;
   totalOccurrences: number;
@@ -96,4 +94,9 @@ export interface CronRunDto {
   conversationId?: string;
   startedAt?: number;
   completedAt?: number;
+}
+
+export interface CronTaskListItem extends CronTaskDto {
+  latestRun?: CronRunDto;
+  conversationId?: string;
 }

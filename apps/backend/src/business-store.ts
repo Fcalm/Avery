@@ -384,19 +384,18 @@ export class BusinessStore {
     return run();
   }
   /** 创建已由交互 Harness 确认的定时任务。 */
-  CreateCronTask(input: unknown, resourceContext?: { resumeId?: string; browserTaskGrant?: import('@avery/contracts').BrowserTaskGrant }): any { return this.cronTaskService.Create(input, resourceContext); }
+  CreateCronTask(input: unknown, resourceContext?: { resumeId?: string }): any { return this.cronTaskService.Create(input, resourceContext); }
   /** 读取定时任务及可选运行历史。 */
   ReadCronTask(input?: { cronTaskId?: string; includeRuns?: boolean }): any { return this.cronTaskService.Read(input); }
   /** 修改计划内容、调度或暂停状态。 */
   UpdateCronTask(input: unknown, expectedRevision?: number): any { return this.cronTaskService.Update(input, expectedRevision); }
   /** 软删除定时任务，保留已经产生的会话和 CronRun。 */
-  DeleteCronTask(id: string): any { return this.cronTaskService.Delete(id); }
+  DeleteCronTask(id: string, expectedRevision?: number): any { return this.cronTaskService.Delete(id, expectedRevision); }
   /** 撤销任务创建确认中授予的个人浏览器权限；重新授权必须新建任务。 */
-  RevokeCronTaskBrowserAuthorization(id: string): any { return this.cronTaskService.RevokeBrowserAuthorization(id); }
   /** 原子领取到期 occurrence；只返回每个任务最近一次可执行项。 */
   ClaimDueCronTasks(now?: number): any { return this.cronTaskService.ClaimDue(now); }
   AttachCronRunConversation(runId: string, conversationId: string): any { this.cronTaskService.AttachConversation(runId, conversationId); return { runId, conversationId }; }
-  FinishCronRun(runId: string, state: string, reason?: string): any { return this.cronTaskService.FinishRun(runId, state, reason); }
+  FinishCronRun(runId: string, state: FinishedCronRunState, reason?: string): any { return this.cronTaskService.FinishRun(runId, state, reason); }
   RecoverInterruptedCronRuns(): any { return { recovered: this.cronTaskService.RecoverInterruptedRuns() }; }
   GetEarliestCronRunAt(): any { return { nextRunAt: this.cronTaskService.EarliestNextRunAt() }; }
   /** 读取档案唯一事实源；缺失或损坏时返回安全回退值，并认可磁盘内容为哈希基线。 */

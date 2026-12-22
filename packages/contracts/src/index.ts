@@ -29,10 +29,10 @@ export {
   ApplicationStatusValues, ChannelValues, JobSeekingTypeValues, ProfileCategoryValues,
 } from './enums';
 export {
-  CronTaskScenarioSchema, CronTaskStateSchema, CronRunStateSchema, CronDayOfWeekSchema, BrowserTaskGrantPurposeSchema,
-  CronScheduleSchema, CreateCronTaskSchema, UpdateCronTaskSchema, ReadCronTaskSchema, DeleteCronTaskSchema, BrowserTaskGrantSchema,
+  CronTaskScenarioSchema, CronTaskStateSchema, CronRunStateSchema, CronDayOfWeekSchema,
+  CronScheduleSchema, CreateCronTaskSchema, CreateManualCronTaskSchema, UpdateCronTaskSchema, ReadCronTaskSchema, DeleteCronTaskSchema,
 } from './cron-task';
-export type { CronSchedule, CreateCronTaskInput, UpdateCronTaskInput, CronTaskState, CronRunState, BrowserTaskGrantPurpose, BrowserTaskGrant, CronTaskDto, CronRunDto } from './cron-task';
+export type { CronSchedule, CreateCronTaskInput, CreateManualCronTaskInput, UpdateCronTaskInput, CronTaskExecution, CronTaskState, CronRunState, CronTaskDto, CronRunDto, CronTaskListItem } from './cron-task';
 export type {
   ApplicationStatus, Channel, JobSeekingType, ProfileCategory,
 } from './enums';
@@ -40,7 +40,7 @@ export { BridgeNamespaces } from './bridge';
 export type { BridgeNamespaceName } from './bridge';
 export type { BrowserExtensionSetup, EgoBrowserSetup, ExtensionBrowserEngine } from './browser-setup';
 export type {
-  AgentBrowserRuntimeStatus, AgentConfiguration, AgentModuleConfiguration, AgentObservability, AgentSendRequest, AgentSessionAssistantState, AgentStreamEvent, AgentTraceEvent, BrowserActionState, ConfirmationMode, CronBrowserAccessStatus, ReasoningEffort,
+  AgentBrowserRuntimeStatus, AgentConfiguration, AgentModuleConfiguration, AgentObservability, AgentSendRequest, AgentSessionAssistantState, AgentStreamEvent, AgentTraceEvent, BrowserActionState, ConfirmationMode, ReasoningEffort,
   DesktopAgentBridge, WorkspaceBridge,
 } from './bridge';
 export type {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import Ajv from 'ajv';
 import type { AgentMessage, ReasoningEffort, ToolLedgerEntry, ToolReceipt } from '../../../packages/agent-sdk/src/index';
 import { CreateCompactionModule, SplitTurnGroups } from '../../../packages/agent-modules-defaults/src/compaction';
 import { CreateContextBuilderModule } from '../../../packages/agent-modules-defaults/src/context';
@@ -304,12 +305,10 @@ describe('agent-modules-defaults', () => {
     const createCronTask = applicationDefinitions.find((tool) => tool.definition.function.name === 'CreateCronTask');
     expect(createCronTask?.definition.function.description).toContain('scenarioId=application');
     expect((createCronTask?.definition.function.parameters.properties?.scenarioId as { description?: string })?.description).toContain('job search');
-    const cronScheduleDescription = (createCronTask?.definition.function.parameters.properties?.schedule as { description?: string })?.description;
-    expect(cronScheduleDescription).toContain('Pass a JSON object, not a string containing JSON');
-    expect(cronScheduleDescription).toContain('{"type":"once"');
-    expect(cronScheduleDescription).toContain('{"type":"daily"');
-    expect(cronScheduleDescription).toContain('{"type":"weekly"');
-    expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'SaveJob')?.definition.function.description).toContain('does not require a bound resume');
+    const cronSchedule = createCronTask?.definition.function.parameters.properties?.schedule as { type: string; oneOf: unknown[] };
+    expect(cronSchedule.type).toBe('object');
+    expect(cronSchedule.oneOf).toHaveLength(3);
+    expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'SaveJob')?.requiredResources ?? []).not.toContain('bound_resume');
     expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'UpdateResume')?.requiredResources).toEqual(['bound_resume']);
     expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'UpdateApplicationStatus')?.requiredResources).toEqual(['bound_resume']);
     expect((applicationDefinitions.find((tool) => tool.definition.function.name === 'UpdateApplicationStatus')?.definition.function.parameters.properties?.status as { enum?: string[] })?.enum).not.toContain('saved');
@@ -435,7 +434,93 @@ describe('agent-modules-defaults', () => {
     expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'JOB_COLLECTION_EXPIRED' });
   });
 
-  it('岗位工具不再暴露或接收匹配分，读取只保留入库时间和薪资排序', async () => {
+  it('调度 Schema 对创建和更新接受相同的三类计划，并在写入前拒绝不完整更新', async () => {
+    const tools = CreateToolsModule(CreatePorts());
+    const definitions = new Map(tools.GetToolDefinitions('application').map((tool) => [tool.definition.function.name, tool.definition.function.parameters]));
+    const ajv = new Ajv();
+    const create = ajv.compile(definitions.get('CreateCronTask')!);
+    const update = ajv.compile(definitions.get('UpdateCronTask')!);
+    const timeZone = 'Asia/Shanghai';
+    for (const schedule of [
+      { type: 'once', executeAt: '2030-01-01T09:00:00+08:00', timeZone },
+      { type: 'daily', startAt: '2030-01-01T09:00:00+08:00', timeZone, occurrences: 7 },
+      { type: 'weekly', startAt: '2030-01-01T09:00:00+08:00', timeZone, daysOfWeek: ['monday', 'friday'], occurrences: 4 },
+    ]) {
+      expect(create({ title: '岗位摘要', message: '整理岗位进展', scenarioId: 'default', schedule })).toBe(true);
+      expect(update({ cronTaskId: 'cron-1', schedule })).toBe(true);
+    }
+    expect(update({ cronTaskId: 'cron-1', state: 'paused' })).toBe(true);
+    expect(update({ cronTaskId: 'cron-1' })).toBe(false);
+    expect(update({ cronTaskId: 'cron-1', schedule: { type: 'daily', timeZone, occurrences: 7 } })).toBe(false);
+    expect(update({ cronTaskId: 'cron-1', schedule: { type: 'weekly', timeZone, startAt: '2030-01-01T09:00:00+08:00', daysOfWeek: ['monday', 'monday'], occurrences: 2 } })).toBe(false);
+    const write = vi.fn();
+    const context = CreateToolContext({ ports: { ...CreateToolContext().ports, cronTask: { Update: write } as never } });
+    const result = await tools.ExecuteToolCall({ id: 'invalid-cron-update', type: 'function', function: { name: 'UpdateCronTask', arguments: JSON.stringify({ cronTaskId: 'cron-1', schedule: {} }) } }, context);
+    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_ARGUMENTS' });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('岗位列表与详情使用互斥参数，新快照只公开当前岗位保存字段', () => {
+    const definitions = new Map(CreateToolsModule(CreatePorts()).GetToolDefinitions('application').map((tool) => [tool.definition.function.name, tool.definition.function.parameters]));
+    const ajv = new Ajv();
+    const read = ajv.compile(definitions.get('ReadJobs')!);
+    for (const input of [
+      {}, { detailLevel: 'count' }, { keyword: '产品', detailLevel: 'summary' },
+      { jobId: 'job-1' }, { jobId: 'job-1', detailLevel: 'detail', cursor: 'cursor-from-result' },
+    ]) {
+      expect(read(input)).toBe(true);
+    }
+    for (const input of [
+      { detailLevel: 'detail' }, { jobId: 'job-1', detailLevel: 'brief' },
+      { jobId: 'job-1', keyword: '产品' }, { jobId: 'job-1', cities: [] }, { detailLevel: 'count', cursor: 'cursor' },
+    ]) {
+      expect(read(input)).toBe(false);
+    }
+    const save = ajv.compile(definitions.get('SaveJob')!);
+    expect(save({ jobId: 'job-1', company: '示例公司', title: '产品实习生', url: 'https://example.com/jobs/1' })).toBe(true);
+    expect(save({ collectionId: 'retired-collection', candidateId: 'retired-candidate' })).toBe(false);
+    expect(definitions.get('SaveJob')?.properties).not.toHaveProperty('collectionId');
+  });
+
+  it('提问工具只接收业务选项，宿主追加其他且不再截掉第四个业务选项', async () => {
+    const tools = CreateToolsModule(CreatePorts());
+    const context = CreateToolContext();
+    const call = (id: string, options: string[]) => tools.ExecuteToolCall({ id, type: 'function', function: { name: 'AskUserQuestion', arguments: JSON.stringify({ questions: [{ id: 'city', question: '期望城市？', options }] }) } }, context);
+    const accepted = await call('three-options', ['广州', '上海', '北京']);
+    expect(accepted.disposition).toBe('wait_user_input');
+    expect(context.pendingQuestions.get(context.sessionId)).toEqual([{ id: 'city', question: '期望城市？', options: ['广州', '上海', '北京', '其他'] }]);
+    const rejected = await call('four-options', ['广州', '上海', '北京', '深圳']);
+    expect(JSON.parse(rejected.content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_ARGUMENTS' });
+    expect(context.pendingQuestions.get(context.sessionId)?.[0].options).toEqual(['广州', '上海', '北京', '其他']);
+    const legacy = await call('legacy-other', ['广州', '上海', '北京', 'Other']);
+    expect(legacy.disposition).toBe('wait_user_input');
+    expect(context.pendingQuestions.get(context.sessionId)?.[0].options).toEqual(['广州', '上海', '北京', '其他']);
+  });
+
+  it('脚本动作与解释器共用清单，等待条件在 Schema 中约束取值', async () => {
+    const { BrowserScriptMethods } = await import('../../../packages/agent-modules-defaults/src/browser-script');
+    const definitions = new Map(CreateToolsModule(CreatePorts()).GetToolDefinitions('application').map((tool) => [tool.definition.function.name, tool.definition.function.parameters]));
+    const ajv = new Ajv();
+    const batchSchema = definitions.get('BrowserRunScript')!;
+    expect(batchSchema.properties.steps.items.properties.action.enum).toEqual(Object.keys(BrowserScriptMethods));
+    const batch = ajv.compile(batchSchema);
+    expect(batch({ pageRevision: 1, steps: [{ action: 'fill', args: ['@e1', '内容'] }, { action: 'snapshot' }] })).toBe(true);
+    expect(batch({ script: 'return await page.snapshot();' })).toBe(true);
+    expect(batch({ steps: [{ action: 'evaluate', args: ['document.cookie'] }] })).toBe(false);
+    expect(batch({ steps: [{ action: 'snapshot' }], script: 'return await page.snapshot();' })).toBe(false);
+    const wait = ajv.compile(definitions.get('BrowserWait')!);
+    for (const input of [
+      { kind: 'text', value: '完成' }, { kind: 'url', value: '/resume' },
+      { kind: 'load', value: 'domcontentloaded' }, { kind: 'resume_parse', value: 'settled' },
+    ]) {
+      expect(wait(input)).toBe(true);
+    }
+    for (const input of [{ kind: 'load', value: 'settled' }, { kind: 'resume_parse', value: 'networkidle' }, { kind: 'text', value: '' }]) {
+      expect(wait(input)).toBe(false);
+    }
+  });
+
+  it('普通岗位保存不接收匹配分，岗位库支持按分析后的匹配分排序', async () => {
     const tools = CreateToolsModule(CreatePorts());
     const definitions = tools.GetToolDefinitions('application');
     const save = definitions.find(tool => tool.definition.function.name === 'SaveJob')!;
@@ -496,32 +581,29 @@ describe('agent-modules-defaults', () => {
     expect(context.pendingBrowserActions?.size).toBe(1);
   });
 
-  it('无人值守 BOSS 沟通仅接受 boss_contact Grant，且文件必须在冻结资源中', async () => {
+  it('无人值守 BOSS 发送请求交还用户，且不准备发送批次', async () => {
     const prepare = vi.fn();
+    const execute = vi.fn();
     const base = CreateToolContext();
     const resume = { id: 'resume-1', name: '产品简历', content: 'resume', revision: 2 };
     const context = CreateToolContext({
-      scenarioId: 'application', unattended: true, boundResume: resume,
-      browserTaskGrant: {
-        mode: 'personal_browser_extension', purpose: 'job_search', allowNavigation: true,
-        allowFormFill: false, allowFileUpload: false, allowExternalSend: false,
-        resourceIds: ['resume:resume-1'], grantedAt: '2026-09-23T02:00:00.000Z',
+      scenarioId: 'application', unattended: true, confirmationMode: 'fully_trusted', boundResume: resume,
+      ports: {
+        ...base.ports, resumeRead: { ...base.ports.resumeRead, ReadCurrent: vi.fn(async () => resume) },
+        bossContact: { Prepare: prepare, Execute: execute, Cancel: vi.fn() },
       },
-      ports: { ...base.ports, resumeRead: { ...base.ports.resumeRead, ReadCurrent: vi.fn(async () => resume) }, bossContact: { Prepare: prepare, Execute: vi.fn(), Cancel: vi.fn() } },
     });
-    const module = CreateToolsModule(CreatePorts());
-    const call = (imageAssetId?: string) => module.ExecuteToolCall({
-      id: `contact-${imageAssetId ?? 'none'}`, type: 'function', function: { name: 'ContactBossJobs', arguments: JSON.stringify({ items: [{ jobId: 'job-1', message: { mode: 'first_quick_phrase' } }], ...(imageAssetId ? { imageAssetId } : {}) }) },
+    const result = await CreateToolsModule(CreatePorts()).ExecuteToolCall({
+      id: 'cron-contact', type: 'function', function: {
+        name: 'ContactBossJobs',
+        arguments: JSON.stringify({ items: [{ jobId: 'job-1', message: { mode: 'first_quick_phrase' } }] }),
+      },
     }, context);
 
-    const wrongPurpose = await call();
-    expect(JSON.parse(wrongPurpose.content)).toMatchObject({ code: 'BROWSER_CRON_SCOPE_DENIED' });
-    context.browserTaskGrant = {
-      ...context.browserTaskGrant!, purpose: 'boss_contact', allowFormFill: true, allowExternalSend: true,
-    };
-    const ungrantedFile = await call('image-1');
-    expect(JSON.parse(ungrantedFile.content)).toMatchObject({ code: 'BROWSER_CRON_SCOPE_DENIED' });
+    expect(result.disposition).toBe('pause');
+    expect(JSON.parse(result.content)).toMatchObject({ code: 'CONFIRMATION_REQUIRED' });
     expect(prepare).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it('BrowserFillForm 只在投递场景接受已选择的档案来源且不把正文放入模型参数', async () => {
@@ -669,7 +751,7 @@ describe('agent-modules-defaults', () => {
     const base = CreateToolContext();
     const context = CreateToolContext({ scenarioId: 'application', unattended: true, boundResume: resume, ports: { ...base.ports, resumeRead: { ...base.ports.resumeRead, ReadCurrent: vi.fn(async () => resume) }, resumeExport: { Export: exportFile } } });
     const result = await CreateToolsModule(CreatePorts()).ExecuteToolCall({ id: 'cron-export', type: 'function', function: { name: 'ExportResumeFile', arguments: '{"format":"png"}' } }, context);
-    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'BROWSER_CRON_SCOPE_DENIED' });
+    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'TOOL_NOT_ALLOWED' });
     expect(result.disposition).toBe('pause');
     expect(exportFile).not.toHaveBeenCalled();
   });

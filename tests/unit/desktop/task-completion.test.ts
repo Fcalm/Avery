@@ -106,7 +106,7 @@ describe('隔离的白色通知页面', () => {
     const html = TaskNotificationHtml({ title: '<img src=x onerror="alert(1)"> & 简历', nonce: 'test-nonce' });
     expect(html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; 简历');
     expect(html).not.toContain('<img');
-    expect(html).toContain('background:#fff');
+    expect(html).toContain('--panel:#ffffff');
     expect(html).toContain('color-scheme:light');
     expect(html).toContain("default-src 'none'");
     expect(html).toContain("script-src 'nonce-test-nonce'");
@@ -119,13 +119,13 @@ describe('隔离的白色通知页面', () => {
     expect(html).toContain('<audio autoplay src="data:audio/wav;base64,UklGRg=="');
   });
 
-  it('紧凑的三行完成卡使用应用图标、常规字重 Avery 和 check-circle', () => {
-    const html = TaskNotificationHtml({ title: '修改简历', nonce: 'test', brandData: 'aWNvbg==', fontData: 'Zm9udA==' });
+  it('完成卡使用应用图标和离线 SVG，缺少图标字体时仍能显示状态', () => {
+    const html = TaskNotificationHtml({ title: '修改简历', nonce: 'test', brandData: 'aWNvbg==' });
     expect(html.indexOf('data:image/png;base64,')).toBeLessThan(html.indexOf('<h1>任务完成</h1>'));
     expect(html.indexOf('<h1>任务完成</h1>')).toBeLessThan(html.indexOf('id="task"'));
-    expect(html).toContain('&#xe184;');
-    expect(html).toContain('padding:10px 12px');
-    expect(html).toContain('font-weight:400');
+    expect(html).toContain('data-icon="circle-check"');
+    expect(html).not.toContain('@font-face');
+    expect(html).not.toContain('Phosphor');
   });
 
   it('问答模板中来自模型的脚本结束标签不会逃逸，内嵌脚本可以正确解析', () => {

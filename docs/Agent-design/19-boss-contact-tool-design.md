@@ -6,7 +6,7 @@
 
 ## 1. 目标范围
 
-`ContactBossJobs` 使用用户已授权且已登录的个人浏览器，依次向岗位库中的 BOSS 直聘岗位发起沟通、发送消息和可选图片，并验证每一项实际结果。
+`ContactBossJobs` 使用设置选定的浏览器（ego lite、Chrome 或 Edge），依次向岗位库中的 BOSS 直聘岗位发起沟通、发送消息和可选图片，并验证每一项实际结果。准备批次和执行时检查连接以及站点只读验证能力。ego lite 工作区已交接时，批次停止并返回 `BROWSER_WORKSPACE_RESUME_REQUIRED`，由 Agent 恢复原工作区后继续。
 
 第一版支持：
 

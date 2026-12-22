@@ -4,7 +4,7 @@ import type {
 } from './dto';
 import type { WriteCommandOptions } from './envelope';
 import type { DesktopEvaluationBridge } from './evaluation';
-import type { BrowserTaskGrant } from './cron-task';
+import type { CreateManualCronTaskInput, CronTaskDto, CronTaskListItem, UpdateCronTaskInput } from './cron-task';
 import type { JobQueryInput, JobQueryResult } from './job-query';
 import type { JobCollectionInput, JobCollectionTask, RecruitmentSource } from './job-collection';
 
@@ -72,10 +72,6 @@ export interface AgentBrowserRuntimeStatus {
   message?: string;
   currentUrl?: string;
   engine: 'chrome' | 'edge' | 'ego';
-}
-
-export interface CronBrowserAccessStatus {
-  tasks: Array<{ id: string; title: string; nextRunAt: number | null; browserAuthorized: boolean; browserTaskGrant?: BrowserTaskGrant }>;
 }
 
 /** Agent 流式事件：preload 单通道 `agent:stream` 的全部事件类型。 */
@@ -203,10 +199,12 @@ export interface DesktopAgentBridge {
   UpdateReasoningEffort: (sessionId: string, reasoningEffort: ReasoningEffort) => Promise<{ updated: boolean; reasoningEffort: ReasoningEffort }>;
   ConfirmResumeEdit: (confirmationId: string, accepted: boolean) => Promise<{ applied: boolean }>;
   ConfirmCronTask: (confirmationId: string, accepted: boolean) => Promise<{ created: boolean; task?: unknown }>;
+  ListCronTasks: () => Promise<CronTaskListItem[]>;
+  CreateManualCronTask: (input: CreateManualCronTaskInput, options?: WriteCommandOptions) => Promise<CronTaskDto>;
+  UpdateManagedCronTask: (input: UpdateCronTaskInput, expectedRevision: number, options?: WriteCommandOptions) => Promise<CronTaskDto>;
+  DeleteManagedCronTask: (id: string, expectedRevision: number, options?: WriteCommandOptions) => Promise<{ id: string; deleted: boolean }>;
   ConfirmBrowserAction: (confirmationId: string, accepted: boolean, sessionId: string) => Promise<BrowserActionState>;
   GetBrowserRuntimeStatus: (probeConnection?: boolean) => Promise<AgentBrowserRuntimeStatus>;
-  GetCronBrowserAccess: () => Promise<CronBrowserAccessStatus>;
-  RevokeCronBrowserAccess: (input: { cronTaskId: string }) => Promise<{ revoked: boolean; task?: unknown }>;
   /** 用户开始编辑简历前获取互斥锁；Agent 占用时返回未获取及原因。 */
   AcquireResumeEditLock: (resumeId: string) => Promise<{ acquired: boolean; reason?: string }>;
   /** 用户保存或取消编辑后释放简历锁。 */
@@ -307,7 +305,7 @@ export interface WorkspaceBridge {
 export const BridgeNamespaces = {
   agent: [
     'Configure', 'TestConnection', 'GetBalance', 'GetProviderUsage', 'GetModels', 'GetProviderCatalog', 'GetModelConfiguration', 'SaveModelConfiguration', 'GetGoalModelTiers', 'SaveGoalModelTiers', 'ChangeGoal', 'Send', 'Cancel', 'RespondToInteraction', 'UpdateConfirmationMode', 'UpdateReasoningEffort', 'ConfirmResumeEdit', 'ConfirmCronTask',
-    'ConfirmBrowserAction', 'GetBrowserRuntimeStatus', 'GetCronBrowserAccess', 'RevokeCronBrowserAccess',
+    'ListCronTasks', 'CreateManualCronTask', 'UpdateManagedCronTask', 'DeleteManagedCronTask', 'ConfirmBrowserAction', 'GetBrowserRuntimeStatus',
     'AcquireResumeEditLock', 'ReleaseResumeEditLock', 'GetStatus',
     'GetObservability', 'GetTraceEvents', 'DeleteTraces', 'SetTraceRetention', 'ClearObservability',
     'ReloadSession', 'CompactSession', 'GetCommandSkills', 'SelectProjectDirectory', 'GetSessionAssistantState', 'ReadConversationResource', 'BindProjectEnvironment', 'GetSessionScenes',

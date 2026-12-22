@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CronRunnerService } from '../../../apps/backend/src/electron/backend/services/cron-runner-service';
+import { CronRunnerService } from '../../../apps/backend/src/modules/automation/application/cron-runner-service';
 
 function CreateHarness(result: Record<string, unknown> = { accepted: true, content: '后台完成', thinkingContent: '', terminal: 'completed', needsAttention: false }) {
-  const browserTaskGrant = { mode: 'personal_browser_extension', purpose: 'job_application', allowNavigation: true, allowFormFill: true, allowFileUpload: false, allowExternalSend: true, resourceIds: ['resume:resume-1'], grantedAt: '2026-08-28T01:00:00.000Z' };
-  const claim = { task: { id: 'cron-1', title: '工作日投递', message: '执行投递', scenarioId: 'application', resumeId: 'resume-1', browserTaskGrant, schedule: { timeZone: 'Asia/Shanghai' } }, run: { id: 'run-1', scheduledAt: Date.parse('2026-08-29T09:00:00+08:00') } };
+  const claim = { task: { id: 'cron-1', title: '工作日投递', message: '执行投递', scenarioId: 'application', resumeId: 'resume-1', schedule: { timeZone: 'Asia/Shanghai' } }, run: { id: 'run-1', scheduledAt: Date.parse('2026-08-29T09:00:00+08:00') } };
   const business = {
     RecoverInterruptedCronRuns: vi.fn(async () => ({ recovered: 0 })), GetEarliestCronRunAt: vi.fn(async () => ({ nextRunAt: null })), ClaimDueCronTasks: vi.fn(async () => [claim]),
     CreateConversation: vi.fn(async () => ({})), AppendConversationMessages: vi.fn(async () => ({})), AttachCronRunConversation: vi.fn(async () => ({})),
@@ -21,7 +20,7 @@ describe('Cron Runner 后台会话', () => {
     expect(summary).toMatchObject({ claimed: 1, completed: 1, failed: 0 });
     expect(harness.business.CreateConversation).toHaveBeenCalledOnce();
     expect(harness.business.AppendConversationMessages.mock.calls[0][1]).toEqual(expect.arrayContaining([expect.objectContaining({ role: 'user', content: '执行投递' }), expect.objectContaining({ role: 'assistant' })]));
-    expect(harness.agent.SendScheduled).toHaveBeenCalledWith(expect.objectContaining({ scenarioId: 'application', resumeId: 'resume-1', cronTaskId: 'cron-1', browserTaskGrant: harness.claim.task.browserTaskGrant }));
+    expect(harness.agent.SendScheduled).toHaveBeenCalledWith(expect.objectContaining({ scenarioId: 'application', resumeId: 'resume-1', cronTaskId: 'cron-1' }));
     expect(harness.business.CompleteConversationMessage).toHaveBeenCalledWith(expect.any(String), expect.any(String), '后台完成', undefined);
     expect(harness.business.FinishCronRun).toHaveBeenCalledWith('run-1', 'completed', undefined);
   });
@@ -33,8 +32,19 @@ describe('Cron Runner 后台会话', () => {
     expect(harness.business.FinishCronRun).toHaveBeenCalledWith('run-1', 'needsAttention', 'user_action_required');
   });
 
-  it('TaskGrant 越权导致的 paused 终态写 needsAttention，不误记成功', async () => {
-    const harness = CreateHarness({ accepted: true, content: 'BrowserTaskGrant 不允许该操作。', thinkingContent: '', terminal: 'paused', needsAttention: false });
+  it('把所选模型和思考强度传入 Agent，并将执行结果追加到已有会话', async () => {
+    const harness = CreateHarness();
+    Object.assign(harness.claim, { conversationId: 'existing-result' });
+    Object.assign(harness.claim.task, { execution: { resultMode: 'same', model: { provider: 'MIMO', name: 'mimo-test' }, reasoningEffort: 'high' } });
+    await harness.service.RunDue();
+    expect(harness.business.CreateConversation).not.toHaveBeenCalled();
+    expect(harness.business.AppendConversationMessages).toHaveBeenCalledWith('existing-result', expect.any(Array));
+    expect(harness.agent.SendScheduled).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'existing-result', provider: 'MIMO', model: 'mimo-test', reasoningEffort: 'high' }));
+    expect(harness.business.CompleteConversationMessage).toHaveBeenCalledWith('existing-result', expect.any(String), '后台完成', undefined);
+  });
+
+  it('高风险浏览器动作等待接管时记为 needsAttention', async () => {
+    const harness = CreateHarness({ accepted: true, content: '提交操作需要用户接管。', thinkingContent: '', terminal: 'paused', needsAttention: false });
     const summary = await harness.service.RunDue();
     expect(summary).toMatchObject({ completed: 0, needsAttention: 1 });
     expect(harness.business.FinishCronRun).toHaveBeenCalledWith('run-1', 'needsAttention', 'user_action_required');

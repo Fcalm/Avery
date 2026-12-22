@@ -8,6 +8,7 @@ import {
   ConversationCreateSchema,
   CreateResultFailure,
   CreateResultSuccess,
+  CreateManualCronTaskSchema,
   JobUpsertSchema,
   JobCollectionInputSchema,
   ParseJobQuery,
@@ -16,6 +17,7 @@ import {
   ResumeUpsertSchema,
   ResumeDocumentInputSchema,
   SettingsSubmitSchema,
+  UpdateCronTaskSchema,
   type ErrorCodeValue,
 } from '@avery/contracts';
 
@@ -28,13 +30,14 @@ export const ReadOnlyChannels = new Set<string>([
   'agent:get-model-configuration',
   'agent:get-goal-model-tiers',
   'agent:get-provider-usage',
+  'agent:cron-tasks-list',
   'workspace:status', 'workspace:get-view-model', 'workspace:get-settings',
   'workspace:jobs-query',
   'workspace:job-collection-sources', 'workspace:job-collection-task',
   'workspace:get-profiles', 'workspace:get-resume-revisions', 'workspace:get-resume-revision',
   'workspace:recovery-status',
   'workspace:database-recovery-status',
-  'agent:status', 'agent:observability', 'agent:trace-events', 'agent:test-connection', 'agent:get-balance', 'agent:get-models', 'agent:get-provider-catalog', 'agent:get-session-assistant-state', 'agent:browser-runtime-status', 'agent:cron-browser-access', 'cron:status',
+  'agent:status', 'agent:observability', 'agent:trace-events', 'agent:test-connection', 'agent:get-balance', 'agent:get-models', 'agent:get-provider-catalog', 'agent:get-session-assistant-state', 'agent:browser-runtime-status', 'cron:status',
   'evaluation:projects-list', 'evaluation:project-read', 'evaluation:project-validate', 'evaluation:project-preview', 'evaluation:dataset-preview', 'evaluation:dataset-versions-list', 'evaluation:runs-list', 'evaluation:run-read', 'evaluation:case-read', 'evaluation:runs-compare',
 ]);
 
@@ -73,10 +76,12 @@ export const MethodRoutes: Record<string, MethodRoute> = {
   'agent:update-reasoning-effort': { service: 'agent', method: 'UpdateReasoningEffort' },
   'agent:confirm-resume-edit': { service: 'agent', method: 'ConfirmResumeEdit' },
   'agent:confirm-cron-task': { service: 'agent', method: 'ConfirmCronTask' },
+  'agent:cron-tasks-list': { service: 'agent', method: 'ListCronTasks' },
+  'agent:cron-tasks-create': { service: 'agent', method: 'CreateManualCronTask' },
+  'agent:cron-tasks-update': { service: 'agent', method: 'UpdateManagedCronTask' },
+  'agent:cron-tasks-delete': { service: 'agent', method: 'DeleteManagedCronTask' },
   'agent:confirm-browser-action': { service: 'agent', method: 'ConfirmBrowserAction' },
   'agent:browser-runtime-status': { service: 'agent', method: 'GetBrowserRuntimeStatus' },
-  'agent:cron-browser-access': { service: 'agent', method: 'GetCronBrowserAccess' },
-  'agent:cron-browser-revoke': { service: 'agent', method: 'RevokeCronBrowserAccess' },
   'agent:acquire-resume-lock': { service: 'agent', method: 'AcquireResumeEditLock' },
   'agent:release-resume-lock': { service: 'agent', method: 'ReleaseResumeEditLock' },
   'agent:status': { service: 'agent', method: 'GetStatus' },
@@ -190,6 +195,9 @@ const WriteArgsSchemas: Record<string, z.ZodTuple> = {
   'agent:change-goal': z.tuple([AgentGoalChangeSchema]),
   'agent:respond-interaction': z.tuple([AgentInteractionResponseSchema]),
   'agent:confirm-cron-task': z.tuple([EntityId, z.boolean()]),
+  'agent:cron-tasks-create': z.tuple([CreateManualCronTaskSchema]),
+  'agent:cron-tasks-update': z.tuple([UpdateCronTaskSchema, RequiredRevision]),
+  'agent:cron-tasks-delete': z.tuple([EntityId, RequiredRevision]),
   // 浏览器确认必须把 Renderer 当前会话显式带回主进程；Host 会再与
   // pending action 的 session/task/run binding 做一次严格比较。
   'agent:confirm-browser-action': z.tuple([EntityId, z.boolean(), EntityId]),
@@ -341,6 +349,7 @@ export function CreateBackend(options: CreateBackendOptions) {
         }
 
         const writeSchema = WriteArgsSchemas[channel];
+        if (channel === 'agent:cron-tasks-list' && args.length) throw Object.assign(new Error('任务列表不接受参数。'), { code: 'VALIDATION_ERROR' });
         if (channel === 'evaluation:dataset-preview' && !z.tuple([EntityId, z.string().max(8 * 1024 * 1024)]).safeParse(args).success) {
           throw Object.assign(new Error('测试集预检参数无效。'), { code: 'VALIDATION_ERROR' });
         }

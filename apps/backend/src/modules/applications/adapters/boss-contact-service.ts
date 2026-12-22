@@ -5,6 +5,10 @@ import type { BossContactPort, BrowserActionProposal, BrowserAutomationPort, Bro
 const BatchWallTimeMs = 10 * 60 * 1000;
 const StepTimeoutMs = 30_000;
 const QuickPhrasePrefix = '发送常用语：';
+const BatchStopCodes = new Set([
+  'BOSS_SITE_RISK_DETECTED', 'BOSS_LOGIN_REQUIRED', 'BOSS_BROWSER_UNAVAILABLE',
+  'BROWSER_WORKSPACE_RESUME_REQUIRED', 'BROWSER_WORKSPACE_UNAVAILABLE', 'BATCH_CANCELLED', 'BATCH_WALL_TIME_EXCEEDED',
+]);
 
 type ContactItem = { jobId: string; message: { mode: 'first_quick_phrase' } | { mode: 'custom'; text: string } };
 type FrozenItem = ContactItem & { revision: number; company: string; title: string; url: string; messageHash: string; resumeFrom?: 'contact_started' | 'initial_greeting_sent' | 'message_sent' };
@@ -53,7 +57,7 @@ export class BossContactService implements BossContactPort {
     saveJob: (input: Record<string, unknown>) => Promise<any> | any;
     resolveAsset: (assetId: string) => Promise<{ id?: string; name: string; mimeType: string; physicalPath: string } | null> | { id?: string; name: string; mimeType: string; physicalPath: string } | null;
     readResume: (resumeId: string) => Promise<{ id: string; revision?: number } | null> | { id: string; revision?: number } | null;
-    getBrowserStatus: () => Promise<any>;
+    getBrowserStatus: () => ReturnType<BrowserAutomationPort['GetStatus']>;
     createBatch: (input: { id: string; sessionId: string; proposalHash: string; plan: unknown; items: Array<{ jobId: string }> }) => Promise<void> | void;
     checkpointBatch: (batchId: string, jobId: string, step: string, result?: unknown) => Promise<void> | void;
     finishBatch: (batchId: string, status: string, result: unknown) => Promise<void> | void;
@@ -61,9 +65,19 @@ export class BossContactService implements BossContactPort {
   }) {}
 
   private Now(): number { return this.input.now?.() ?? Date.now(); }
-  async Prepare(input: Parameters<BossContactPort['Prepare']>[0]): Promise<BrowserActionProposal> {
+
+  /** 批量联系使用宿主已经选定的浏览器，连接状态与站点只读能力是独立的前置条件。 */
+  private async RequireConnectedBrowser(): ReturnType<BrowserAutomationPort['GetStatus']> {
+    if (typeof this.input.browser.EvaluateTrustedPage !== 'function') {
+      throw new BossContactError('BOSS_BROWSER_UNAVAILABLE', 'The configured browser does not support trusted BOSS page inspection.');
+    }
     const status = await this.input.getBrowserStatus();
-    if (!status?.running || !['chrome', 'edge'].includes(status.engine)) throw new BossContactError('BOSS_BROWSER_UNAVAILABLE', 'A logged-in authorized personal browser is required.');
+    if (!status?.running) throw new BossContactError('BOSS_BROWSER_UNAVAILABLE', 'Connect the browser selected in Settings before contacting BOSS jobs.');
+    return status;
+  }
+
+  async Prepare(input: Parameters<BossContactPort['Prepare']>[0]): Promise<BrowserActionProposal> {
+    const status = await this.RequireConnectedBrowser();
     if (!Number.isSafeInteger(status.pageRevision) || status.pageRevision < 0) throw new BossContactError('BOSS_BROWSER_UNAVAILABLE', 'The authorized browser page revision is unavailable.');
     const view = await this.input.loadViewModel(); const jobs = Array.isArray(view?.jobs) ? view.jobs : [];
     const frozen: FrozenItem[] = input.items.map((item) => {
@@ -112,7 +126,8 @@ export class BossContactService implements BossContactPort {
     } catch (error) {
       if (error instanceof BossContactError) throw error;
       const sourceCode = error && typeof error === 'object' && 'code' in error ? String((error as any).code) : '';
-      const code = sourceCode === 'BROWSER_SITE_RISK_DETECTED' ? 'BOSS_SITE_RISK_DETECTED'
+      const code = sourceCode.startsWith('BROWSER_WORKSPACE_') ? sourceCode
+        : sourceCode === 'BROWSER_SITE_RISK_DETECTED' ? 'BOSS_SITE_RISK_DETECTED'
         : sourceCode.includes('LOGIN') ? 'BOSS_LOGIN_REQUIRED'
           : sourceCode.includes('UNAVAILABLE') || sourceCode.includes('TAB_REQUIRED') ? 'BOSS_BROWSER_UNAVAILABLE' : sourceCode || 'MESSAGE_SEND_FAILED';
       throw new BossContactError(code, error instanceof Error ? error.message : `${toolName} failed.`, Boolean((error as any)?.statusUnknown));
@@ -136,7 +151,7 @@ export class BossContactService implements BossContactPort {
   }
 
   private async ExecuteItem(plan: FrozenPlan, item: FrozenItem, signal?: AbortSignal, deadline?: number): Promise<any> {
-    const browserStatus = await this.input.getBrowserStatus(); if (!browserStatus?.running) throw new BossContactError('BOSS_BROWSER_UNAVAILABLE', 'The authorized personal browser is no longer connected.');
+    await this.RequireConnectedBrowser();
     const resume = await this.input.readResume(plan.resume.id); if (!resume || resume.revision !== plan.resume.revision) throw new BossContactError('BOSS_JOB_NOT_ELIGIBLE', 'The bound resume changed after the BOSS batch was prepared.');
     const view = await this.input.loadViewModel(); const job = (view.jobs ?? []).find((candidate: any) => candidate.id === item.jobId);
     if (!job || Number(job.revision ?? 1) !== item.revision) return { jobId: item.jobId, outcome: 'failed', code: 'BOSS_JOB_NOT_ELIGIBLE' };
@@ -251,7 +266,19 @@ export class BossContactService implements BossContactPort {
   async Execute({ proposal, signal, deadline }: Parameters<BossContactPort['Execute']>[0]): ReturnType<BossContactPort['Execute']> {
     const plan = (proposal.canonicalArguments as any).__bossContactPlan as FrozenPlan; if (!plan || Hash(plan) !== proposal.proposalHash) throw new BossContactError('BOSS_JOB_NOT_ELIGIBLE', 'The frozen BOSS contact proposal is invalid.');
     const batchDeadline = Math.min(deadline ?? Number.POSITIVE_INFINITY, this.Now() + BatchWallTimeMs); const results: any[] = []; let stoppedReason: string | null = null;
-    for (const item of plan.items) { try { Active(signal, batchDeadline); const result = await this.ExecuteItem(plan, item, signal, batchDeadline); results.push(result); if (['BOSS_SITE_RISK_DETECTED', 'BOSS_LOGIN_REQUIRED', 'BOSS_BROWSER_UNAVAILABLE'].includes(result.code)) { stoppedReason = result.code; break; } } catch (error) { const code = error instanceof BossContactError ? error.code : 'MESSAGE_SEND_FAILED'; results.push({ jobId: item.jobId, outcome: error instanceof BossContactError && error.statusUnknown ? 'uncertain' : 'failed', code }); if (['BOSS_SITE_RISK_DETECTED', 'BOSS_LOGIN_REQUIRED', 'BOSS_BROWSER_UNAVAILABLE', 'BATCH_CANCELLED', 'BATCH_WALL_TIME_EXCEEDED'].includes(code)) { stoppedReason = code; break; } } }
+    for (const item of plan.items) {
+      let result;
+      try {
+        Active(signal, batchDeadline);
+        result = await this.ExecuteItem(plan, item, signal, batchDeadline);
+      } catch (error) {
+        result = error instanceof BossContactError
+          ? { jobId: item.jobId, outcome: error.statusUnknown ? 'uncertain' : 'failed', code: error.code, message: error.message }
+          : { jobId: item.jobId, outcome: 'failed', code: 'MESSAGE_SEND_FAILED' };
+      }
+      results.push(result);
+      if (BatchStopCodes.has(result.code)) { stoppedReason = result.code; break; }
+    }
     const count = (outcome: string) => results.filter((result) => result.outcome === outcome).length; const summary = { requested: plan.items.length, contacted: count('contacted'), partial: count('partial'), skipped: count('skipped'), failed: count('failed'), uncertain: count('uncertain') };
     const status = stoppedReason ? 'stopped' : summary.contacted === summary.requested ? 'completed' : 'completed_with_failures';
     const data = { ok: status === 'completed', batchId: plan.batchId, status, summary, results, stoppedReason };

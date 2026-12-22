@@ -14,7 +14,7 @@ export class TaskNotificationWindows {
   private stopped = false;
   private loading = false;
   private sound?: Promise<string | undefined>;
-  private assets?: Promise<{ brandData?: string; fontData?: string }>;
+  private assets?: Promise<{ brandData?: string }>;
   private current?: TaskCompletionNotice;
   private flights = new WeakMap<BrowserWindow, Promise<NoticeSubmitResult>>();
 
@@ -125,10 +125,7 @@ export class TaskNotificationWindows {
       const readAsset = (path: string) => readFile(path).then((data) => data.toString('base64')).catch((error) => { this.input.log(error); return undefined; });
       const [soundData, assets] = await Promise.all([
         notice.playSound ? (this.sound ??= readAsset(this.input.soundPath)) : undefined,
-        this.assets ??= Promise.all([
-          readAsset(join(this.input.assetDirectory, 'assets', 'avery-icon.png')),
-          readAsset(join(this.input.assetDirectory, 'fonts', 'phosphor', 'Phosphor-Regular.woff2')),
-        ]).then(([brandData, fontData]) => ({ brandData, fontData })),
+        this.assets ??= readAsset(join(this.input.assetDirectory, 'assets', 'avery-icon.png')).then((brandData) => ({ brandData })),
       ]);
       const parent = this.input.getMainWindow();
       if (this.current !== notice || this.stopped || !parent || parent.isDestroyed() || (parent.isVisible() && parent.isFocused())) return;
@@ -137,7 +134,7 @@ export class TaskNotificationWindows {
       const height = Math.min(notice.interaction ? 280 : 104, area.height);
       const window = new BrowserWindow({
         width, height, x: area.x + area.width - width - 16, y: area.y + area.height - height - 16,
-        show: false, frame: false, backgroundColor: '#ffffff', roundedCorners: true, hasShadow: true,
+        show: false, frame: false, transparent: true, backgroundColor: '#00000000', roundedCorners: true, hasShadow: true,
         resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
         alwaysOnTop: true, skipTaskbar: true, focusable: Boolean(notice.interaction),
         ...(this.input.iconPath ? { icon: this.input.iconPath } : {}),

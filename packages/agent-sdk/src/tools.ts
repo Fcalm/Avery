@@ -152,7 +152,6 @@ export interface BossContactPort {
     imageAssetId?: string;
     authorizedAssetIds: string[];
     resume: { id: string; name?: string; revision?: number };
-    unattended?: boolean;
   }): Promise<BrowserActionProposal>;
   Execute(input: { proposal: BrowserActionProposal; signal?: AbortSignal; deadline?: number }): Promise<{ data: unknown; status: 'succeeded' | 'status_unknown' }>;
   Cancel(proposal: BrowserActionProposal): Promise<void> | void;
@@ -214,19 +213,6 @@ export type BrowserToolName =
   | 'BrowserSwitchTab'
   | 'BrowserGoBack';
 
-/** Cron Runner 从持久任务记录注入的浏览器授权快照；模型和 Renderer 不能自行构造。 */
-export interface BrowserTaskGrantSnapshot {
-  mode: 'personal_browser_extension';
-  purpose: 'job_search' | 'job_application' | 'boss_contact';
-  allowNavigation: boolean;
-  allowFormFill: boolean;
-  allowFileUpload: boolean;
-  allowExternalSend: boolean;
-  resourceIds: string[];
-  grantedAt: string;
-  revokedAt?: string;
-}
-
 export type BrowserEngine = 'chrome' | 'edge' | 'ego';
 
 /** 浏览器动作提案由宿主根据当前页面引用生成；模型不能自行构造哈希或内部路径。 */
@@ -238,7 +224,7 @@ export interface BrowserActionProposal {
   canonicalArguments: Record<string, unknown>;
   summary: string;
   risk: 'low' | 'medium' | 'high';
-  /** 默认强制确认；完全信任模式下上传和按键由工具执行策略豁免，仍须校验资源与任务授权。 */
+  /** 默认强制确认；完全信任模式下上传和按键由工具执行策略豁免，仍须校验页面引用与文件资源。 */
   forceConfirmation: boolean;
   pageRevision: number;
   url?: string;
@@ -248,7 +234,7 @@ export interface BrowserActionProposal {
 /** 浏览器窄端口：准备阶段只校验并分类，执行阶段只接受冻结提案，底层驱动不向模型暴露。 */
 export interface BrowserAutomationPort {
   /** 工作区动作由 Host 绑定到当前任务，调用方不能提交浏览器或原生空间标识。 */
-  ManageWorkspace?(action: 'open' | 'handoff' | 'resume' | 'close' | 'keep', options: { signal?: AbortSignal; deadline?: number }): Promise<{ state: string; needsConfirmation?: boolean }>;
+  ManageWorkspace?(action: 'open' | 'handoff' | 'resume' | 'close' | 'keep', options: { signal?: AbortSignal; deadline?: number }): Promise<{ state: string }>;
   Prepare(input: { toolName: BrowserToolName; arguments: Record<string, unknown> }): Promise<BrowserActionProposal>;
   Execute(input: { proposal: BrowserActionProposal; signal?: AbortSignal; deadline?: number }): Promise<{ data: unknown; status: 'succeeded' | 'status_unknown' }>;
   /** probeConnection 仅由用户显式检测触发；普通状态读取不得启动浏览器。 */
@@ -259,7 +245,7 @@ export interface BrowserAutomationPort {
   ResetPageReferences(): void;
   Close(): Promise<void>;
   /** Cron Runner 设置可信任务上下文；任务级持久授权与浏览器在线状态分别校验。 */
-  SetUnattended?(value: boolean, context?: { cronTaskId?: string; browserTaskGrant?: BrowserTaskGrantSnapshot }): Promise<void> | void;
+  SetUnattended?(value: boolean): Promise<void> | void;
   /** 设置下一次浏览器动作使用的 Chrome/Edge/ego lite；切换时淘汰旧任务页引用。 */
   SetEngine?(value: BrowserEngine): Promise<void> | void;
   /** 下一次创建任务时冻结关闭策略；关闭自动关闭后仍须撤销控制权，不能保留旧任务授权。 */
@@ -400,7 +386,6 @@ export interface ToolContext {
   /** 无人值守 Cron Run 已在创建时获得周期级授权；只由宿主内部入口设置。 */
   unattended?: boolean;
   /** 无人值守浏览器权限的持久快照；普通交互 Run 不设置。 */
-  browserTaskGrant?: BrowserTaskGrantSnapshot;
   /** 当前 Provider/模型是否接受 image_url；截图工具据此在调用 CLI 前拒绝不兼容模型。 */
   supportsVisionInput?: boolean;
   /** Kernel 根据实际模型上下文检查工具回执；基线丢失时浏览器快照必须回退全量。 */

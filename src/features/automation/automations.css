@@ -1,0 +1,67 @@
+.automation-page { container-name: automation-page; }
+.automation-page .vh-act { flex: 0 1 auto; justify-content: flex-end; }
+.automation-search { display: flex; flex: 0 1 280px; align-items: center; gap: 8px; width: 280px; min-width: 160px; height: 38px; padding: 0 12px; border-radius: 16px; background: var(--panel); color: var(--text-2); }
+.automation-search input { flex: 1; width: 0; min-width: 0; min-height: 0; height: 100%; padding: 0; border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent; color: var(--text); font-size: 13px; }
+.automation-search input::placeholder { color: var(--text-3); }
+.automation-task-list { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.automation-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-content: start; gap: var(--card-gap, 16px); padding-bottom: 4px; }
+.automation-card { display: flex; min-width: 0; flex-direction: column; gap: 14px; padding: 20px; border: 0; border-radius: 24px; background: var(--panel); }
+.automation-card-head { display: flex; min-width: 0; align-items: center; gap: 12px; }
+.automation-mark { display: grid; flex: none; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: var(--text); background: var(--brand-blue-soft); }
+.automation-card-head h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; overflow-wrap: anywhere; margin: 0; font-size: 16px; line-height: 1.5; font-weight: 500; }
+.automation-card-schedule { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.automation-card-schedule > .app-icon { flex: none; margin-top: 2px; }
+.automation-card-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-height: 44px; margin: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+.automation-card-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 4px; }
+.automation-card-actions { display: flex; flex: none; justify-content: flex-end; gap: 6px; }
+.automation-card-actions .automation-delete:hover:not(:disabled) { color: var(--danger); background: var(--danger-soft); }
+.automation-card-status { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--text-2); font-size: 12px; }
+.automation-status { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.automation-status[data-tone="success"] { color: var(--success); background: var(--success-soft); }
+.automation-status[data-tone="warning"] { color: var(--warning); background: var(--warning-soft); }
+.automation-status[data-tone="danger"] { color: var(--danger); background: var(--danger-soft); }
+.automation-presets { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.automation-empty { border-radius: 24px; background: var(--panel); }
+.automation-list-foot { flex: none; margin-top: 8px; padding: 0 4px; color: var(--text-2); font-size: 12px; }
+@container automation-page (max-width: 560px) {
+  .automation-page .view-h > .vh-act { flex: 1 1 100%; flex-wrap: nowrap; }
+  .automation-search { flex: 1 1 0; width: auto; min-width: 0; }
+}
+
+.automation-task-form { display: flex; flex-direction: column; gap: 14px; }
+.automation-field { display: flex; min-width: 0; flex-direction: column; align-items: stretch; gap: 6px; color: var(--text-2); font-size: 13px; }
+.automation-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.automation-form-grid.is-schedule { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); }
+.automation-task-form .automation-field > :is(input, textarea) {
+  min-width: 0; min-height: 34px; border: 1px solid var(--border-2); border-radius: var(--r-control);
+  padding: 6px 10px; color: var(--text); background: var(--raised); font: inherit;
+}
+.automation-task-form .automation-field > textarea { --textarea-preferred-min-height:76px; min-height: 76px; resize: none; }
+.automation-task-form .automation-field > input:read-only,
+.automation-task-form .automation-field > textarea:read-only { color: var(--text-2); }
+.automation-task-form .automation-field > .custom-select { width: 100%; min-width: 0; }
+.automation-weekdays { display: flex; flex-wrap: wrap; gap: 5px; }
+.automation-weekdays > button, .automation-more {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 8px; border-radius: var(--r-control); color: var(--text-2);
+  transition: background-color .16s var(--ease), color .16s var(--ease);
+}
+.automation-weekdays > button { width: 30px; padding: 0; border: 1px solid var(--border); }
+.automation-weekdays > button[aria-pressed="true"] { color: var(--text); background: var(--nav-selected-bg); }
+.automation-weekdays > button:hover, .automation-more:hover { color: var(--text); background: var(--surface-2); }
+.automation-weekdays > button[aria-pressed="true"]:hover { background: var(--nav-selected-focus-bg); }
+.automation-more { align-self: flex-start; }
+.automation-more .app-icon { transition: transform .2s var(--ease); }
+.automation-more[aria-expanded="true"] .app-icon { transform: rotate(180deg); }
+.automation-advanced:not([hidden]) { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.automation-form-note, .automation-form-error { margin: 0; font-size: 12px; line-height: 1.5; }
+.automation-form-note { color: var(--text-3); }
+.automation-form-error { color: var(--danger); }
+
+@media (max-width: 470px) {
+  .automation-form-grid.is-schedule { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .automation-form-grid.is-schedule > :first-child { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .automation-weekdays > button, .automation-more, .automation-more .app-icon { transition: none; }
+}

@@ -199,7 +199,7 @@ export function BuildApplicationPromptFragments(): PromptFragment[] {
 Work (application) handles concrete job-search tasks: maintain resumes and profiles, manage jobs and scheduled tasks, research websites, fill forms, and complete authorized applications or recruiting messages.
 You may read authorized resumes, profiles, attachments and project files. Interactive Work sessions may use CreateResume, UpdateResume and UpdateProfile under their confirmation, revision and locking rules. Unattended Work runs cannot create or edit resumes or profiles.
 Confirmation modes control when an enabled action requires approval, not which tools or resources exist. Always-confirm does not mean read-only; fully-trusted does not bypass mandatory confirmations or resource authorization.
-When using CreateCronTask, set scenarioId to application for browser work or any persistent changes. Use default only for read-only local questions or summaries. Under fully_trusted, CreateCronTask, BrowserUploadFile and BrowserPressKey (including Enter) execute without confirmation. Do not ask for an extra approval for these tools. Resource authorization and all other mandatory confirmations still apply.`,
+When using CreateCronTask, set scenarioId to application for browser work or any persistent changes. Use default only for read-only local questions or summaries. In interactive Work under fully_trusted, CreateCronTask, BrowserUploadFile and BrowserPressKey (including Enter) execute without confirmation. Resource authorization and all other mandatory confirmations still apply. During scheduled runs, browser actions requiring confirmation and BOSS messaging need user takeover.`,
       contentHash: '',
     };
     if (fragment.id === 'scenario/default') return {

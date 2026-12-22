@@ -2,7 +2,7 @@ import type {
   ApplicationDto, ChatMessageDto, ConversationDto, JobDto, ProfileItemDto, ResumeDto, SettingsDto,
 } from '@avery/contracts';
 
-export type PageId = 'assistant' | 'jobs' | 'applications' | 'resumes' | 'profiles' | 'settings' | 'developer';
+export type PageId = 'assistant' | 'automation' | 'jobs' | 'applications' | 'resumes' | 'profiles' | 'settings' | 'developer';
 
 /** 顶栏模式：决定会话历史过滤与新建对话使用的场景；既有会话的场景在创建时冻结。 */
 export type WorkspaceMode = 'chat' | 'work';
