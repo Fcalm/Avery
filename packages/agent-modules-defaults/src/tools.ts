@@ -10,6 +10,8 @@ import { AgentDefaultPorts } from './ports';
 import { ApplicationScenario, DefaultScenario } from './prompts';
 import { CreateToolResult, RequireString, type PendingResumeEdit } from './helpers';
 import { BrowserSnapshotPresenter } from './browser-snapshot';
+import { BrowserAttempt, IsTransientBrowserError } from './browser-recovery';
+import { BrowserScriptMethods } from './browser-script-contract';
 
 /** 工具定义组装：声明 JSON Schema，参数表统一禁止额外字段。 */
 function CreateDefinition(name: string, description: string, parameters: Record<string, unknown>): RegisteredAgentTool['definition'] {
@@ -18,6 +20,66 @@ function CreateDefinition(name: string, description: string, parameters: Record<
 
 const EmptyParameters = { type: 'object', properties: {}, additionalProperties: false };
 const AgentResumeDataParameters = CreateAgentResumeDataJsonSchema();
+const CronTimeParameters = { type: 'string', minLength: 1, description: 'ISO 8601 date/time including a UTC offset.' };
+const CronZoneParameters = { type: 'string', minLength: 1, maxLength: 100, description: 'IANA time zone, e.g. Asia/Shanghai.' };
+const CronOccurrencesParameters = { type: 'integer', minimum: 1, maximum: 3650, description: 'Total executions, including the first and any already consumed.' };
+/** 创建与更新使用同一调度结构，避免省略字段或修改计划时产生协议漂移。 */
+const CronScheduleParameters = {
+  type: 'object',
+  description: 'Complete schedule object. Choose once, daily or weekly.',
+  oneOf: [
+    {
+      properties: { type: { const: 'once' }, executeAt: CronTimeParameters, timeZone: CronZoneParameters },
+      required: ['type', 'executeAt', 'timeZone'], additionalProperties: false,
+    },
+    {
+      properties: {
+        type: { const: 'daily' }, startAt: CronTimeParameters, timeZone: CronZoneParameters,
+        intervalDays: { type: 'integer', minimum: 1, maximum: 365, default: 1 }, occurrences: CronOccurrencesParameters,
+      },
+      required: ['type', 'startAt', 'timeZone', 'occurrences'], additionalProperties: false,
+    },
+    {
+      properties: {
+        type: { const: 'weekly' }, startAt: CronTimeParameters, timeZone: CronZoneParameters,
+        daysOfWeek: { type: 'array', minItems: 1, maxItems: 7, uniqueItems: true, items: { enum: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] } },
+        intervalWeeks: { type: 'integer', minimum: 1, maximum: 52, default: 1 }, occurrences: CronOccurrencesParameters,
+      },
+      required: ['type', 'startAt', 'timeZone', 'daysOfWeek', 'occurrences'], additionalProperties: false,
+    },
+  ],
+};
+const UpdateProfileParameters = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array', minItems: 1, maxItems: 100,
+      description: 'The complete replacement list based on the latest ReadProfile result. Include unchanged records to keep. Omitted records are deleted. Record ids must be unique.',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', minLength: 1, maxLength: 200, description: 'Stable unique record id. Preserve the id when editing an existing record. Assign a new unique id for a new record.' },
+          category: {
+            type: 'string', enum: [...ProfileCategoryValues],
+            description: 'Fixed profile category. application means personal information, project means project experience, work means employment or internships, education means education, job_intention means job preferences, skill_certificate means skills or certificates, and other means additional material. Use an enum value even when title uses a custom display name.',
+          },
+          title: { type: 'string', minLength: 1, maxLength: 500, description: 'User-facing name of this record. A custom title does not change its category or content field names.' },
+          content: CreateProfileContentJsonSchema(),
+        },
+        required: ['id', 'category', 'title', 'content'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['items'],
+  additionalProperties: false,
+};
+const FormWriteTools = new Set<BrowserToolName>(['BrowserFill', 'BrowserFillForm', 'BrowserSelect', 'BrowserSetChecked']);
+const NavigationTools = new Set<BrowserToolName>(['BrowserNavigate', 'BrowserGoBack', 'BrowserSwitchTab']);
+
+function BrowserSnapshotNeedsUser(data: unknown): boolean {
+  return /captcha|recaptcha|hcaptcha|turnstile|verification code|验证码|人机验证|"type"\s*:\s*"password"/i.test(JSON.stringify(data) ?? '');
+}
 
 /** 旧工具名 → 新工具名兼容映射；新 Run 不再向模型暴露旧名，旧快照重放时仍可安全执行。 */
 const ToolAliases: Record<string, string> = {
@@ -57,7 +119,7 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: () => ['workspace:grep'],
     },
     {
-      definition: CreateDefinition('ReadProfile', 'Read the current user profile snapshot. This tool is read-only.', EmptyParameters),
+      definition: CreateDefinition('ReadProfile', 'Read the latest saved user profiles, including changes made earlier in this run. This tool is read-only.', EmptyParameters),
       timeoutMs: 10000,
       isConcurrencySafe: true,
       sideEffect: 'none',
@@ -112,7 +174,7 @@ function BuildRegistry(): RegisteredAgentTool[] {
       requiredResources: ['bound_resume'],
     },
     {
-      definition: CreateDefinition('UpdateProfile', 'Save profile changes explicitly requested by the user in interactive Work, after ReadProfile. Preserve unrelated profile items. The current Host has no profile confirmation channel, so saving requires fully_trusted; other confirmation modes return an explicit limitation. User text or AskUserQuestion cannot replace this authorization. Unavailable in Chat and unattended runs.', { type: 'object', properties: { items: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', properties: { id: { type: 'string' }, category: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' } }, required: ['id', 'category', 'title', 'content'], additionalProperties: false } } }, required: ['items'], additionalProperties: false }),
+      definition: CreateDefinition('UpdateProfile', 'Save changes to the user\'s profiles by replacing the entire stored list. Include every record to keep, including unchanged records, because omitted records are deleted. category must use an enum value declared in the Schema. Use when the user explicitly asks to add, edit, or organize profiles. USE AFTER CALLING READPROFILE.', UpdateProfileParameters),
       timeoutMs: 10000,
       isConcurrencySafe: false,
       sideEffect: 'local_write',
@@ -319,38 +381,34 @@ function BuildRegistry(): RegisteredAgentTool[] {
       requiredResources: ['bound_resume', 'personal_browser'],
     },
     {
-      definition: CreateDefinition('ReadApplicationStatus', 'Search persisted job and application tracking records before deciding whether a job was already applied to. Filter by the observed company, title, and/or URL when checking one target. Page observations are not a substitute for this status.', {
+      definition: CreateDefinition('ReadApplicationStatus', 'Query jobs and application records saved by Avery. Use before saving a job, checking for duplicate applications or updating application progress.', {
         type: 'object', properties: {
-          company: { type: 'string', minLength: 1, maxLength: 300 },
-          title: { type: 'string', minLength: 1, maxLength: 300 },
-          url: { type: 'string', minLength: 1, maxLength: 2000 },
+          company: { type: 'string', minLength: 1, maxLength: 300, description: 'Case-insensitive company substring.' },
+          title: { type: 'string', minLength: 1, maxLength: 300, description: 'Case-insensitive job title substring.' },
+          url: { type: 'string', minLength: 1, maxLength: 2000, description: 'Job URL matched after normalization. No local match means no Avery record.' },
         }, additionalProperties: false,
       }),
       timeoutMs: 10000, isConcurrencySafe: true, sideEffect: 'none', risk: 'low', confirmation: 'never', idempotency: 'not_needed', allowedScenarios: ['application'], resourceKeys: () => ['applications'],
     },
     {
-      definition: CreateDefinition('SaveJob', 'Save one job observed directly in the browser to the local job library. Call ReadApplicationStatus first, then pass the complete observed fields. It does not create an application record and does not require a bound resume. CollectJobs already saves its results; use ReadJobs instead of SaveJob for them. Old collectionId/candidateId references are no longer available.', {
-        // 顶层必须声明 type: object：DeepSeek 只接受对象型参数 Schema，纯 oneOf 会被判为 type: null 而整轮请求 400。
+      definition: CreateDefinition('SaveJob', 'Save one verified job to the local job library. Use after ReadApplicationStatus when the current browser job needs to be recorded.', {
         type: 'object',
-        oneOf: [
-          { type: 'object', properties: { collectionId: { type: 'string', minLength: 1, maxLength: 200 }, candidateId: { type: 'string', minLength: 1, maxLength: 200 } }, required: ['collectionId', 'candidateId'], additionalProperties: false },
-          { type: 'object', properties: {
-            jobId: { type: 'string', minLength: 1, maxLength: 200 }, company: { type: 'string', minLength: 1, maxLength: 200 }, title: { type: 'string', minLength: 1, maxLength: 300 }, url: { type: 'string', minLength: 1, maxLength: 2000 },
-            city: { type: 'string', maxLength: 100 }, salary: { type: 'string', maxLength: 100 }, experience: { type: 'string', maxLength: 100 }, jobSeekingType: { type: 'string', enum: ['intern', 'campus_recruitment', 'social_recruitment'] }, channel: { type: 'string', enum: ['boss_zhipin', 'company_website', 'other'] }, jd: { type: 'string', maxLength: 200000 }, favorite: { type: 'boolean' },
-          }, required: ['jobId', 'company', 'title', 'url'], additionalProperties: false },
-        ],
+        properties: {
+          jobId: { type: 'string', minLength: 1, maxLength: 200, description: 'Reuse the recorded job id when present, otherwise assign a new unique id.' }, company: { type: 'string', minLength: 1, maxLength: 200 }, title: { type: 'string', minLength: 1, maxLength: 300 }, url: { type: 'string', minLength: 1, maxLength: 2000 },
+          city: { type: 'string', maxLength: 100 }, salary: { type: 'string', maxLength: 100 }, experience: { type: 'string', maxLength: 100 }, jobSeekingType: { type: 'string', enum: ['intern', 'campus_recruitment', 'social_recruitment'] }, channel: { type: 'string', enum: ['boss_zhipin', 'company_website', 'other'] }, jd: { type: 'string', maxLength: 200000 }, favorite: { type: 'boolean' },
+        }, required: ['jobId', 'company', 'title', 'url'], additionalProperties: false,
       }),
       timeoutMs: 10000, isConcurrencySafe: false, sideEffect: 'local_write', risk: 'low', confirmation: 'scenario_policy', idempotency: 'required', allowedScenarios: ['application'], resourceKeys: (input) => input?.collectionId ? [`jobs:collection:${String(input.collectionId)}`] : [`jobs:${String(input?.jobId ?? '')}`],
     },
     {
-      definition: CreateDefinition('UpdateApplicationStatus', 'Create or update a resume-linked application record after a verified browser outcome. First call ReadResume({resumeId}) to bind the resume actually used; the Harness rejects this tool when no resume is bound. Do not use it merely to save a job; use SaveJob. ReadApplicationStatus must be called first, and applied requires an ok:true browser receipt proving submission.', {
+      definition: CreateDefinition('UpdateApplicationStatus', 'Save verified application progress. Use when recording or updating an application after reading local records and binding the resume actually used.', {
         type: 'object', properties: {
-          applicationId: { type: 'string', minLength: 1, maxLength: 200 }, jobId: { type: 'string', minLength: 1, maxLength: 200 },
+          applicationId: { type: 'string', minLength: 1, maxLength: 200, description: 'Reuse an existing application id, or assign a new unique id for a new record.' }, jobId: { type: 'string', minLength: 1, maxLength: 200, description: 'Id of the job actually applied to.' },
           company: { type: 'string', minLength: 1, maxLength: 200 }, title: { type: 'string', minLength: 1, maxLength: 300 },
           url: { type: 'string', minLength: 1, maxLength: 2000 }, city: { type: 'string', maxLength: 100 }, experience: { type: 'string', maxLength: 100 },
           jobSeekingType: { type: 'string', enum: ['intern', 'campus_recruitment', 'social_recruitment'] }, channel: { type: 'string', enum: ['boss_zhipin', 'company_website', 'other'] },
-          jd: { type: 'string', maxLength: 200000 }, status: { type: 'string', enum: ['applied', 'written_test', 'interviewing', 'ended'] },
-          appliedAt: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, note: { type: 'string', maxLength: 20000 },
+          jd: { type: 'string', maxLength: 200000 }, status: { type: 'string', enum: ['applied', 'written_test', 'interviewing', 'ended'], description: 'Verified progress. Use applied only after a verified submission result.' },
+          appliedAt: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Actual application date in YYYY-MM-DD format.' }, note: { type: 'string', maxLength: 20000 },
         }, required: ['applicationId', 'jobId', 'company', 'title', 'url', 'status'], additionalProperties: false,
       }),
       timeoutMs: 10000, isConcurrencySafe: false, sideEffect: 'local_write', risk: 'low', confirmation: 'scenario_policy', idempotency: 'required', allowedScenarios: ['application'], resourceKeys: (input) => [`applications:${String(input?.applicationId ?? '')}`, `jobs:${String(input?.jobId ?? '')}`],
@@ -1607,7 +1665,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
           case 'Read': return await Read(executionContext, call.id, args);
           case 'Glob': return Glob(executionContext, call.id, args);
           case 'Grep': return await Grep(executionContext, call.id, args);
-          case 'ReadProfile': return CreateToolResult(call.id, { ok: true, profiles: executionContext.profileSnapshot });
+          case 'ReadProfile': return CreateToolResult(call.id, { ok: true, profiles: executionContext.ports.profileRead ? await executionContext.ports.profileRead.ReadSnapshot() : executionContext.profileSnapshot });
           case 'ReadResume': return await ReadResume(executionContext, call.id, args);
           case 'ExportResumeFile': return await ExportResumeFile(executionContext, call.id, args);
           case 'CreateResume': return await CreateResume(executionContext, call.id, args);

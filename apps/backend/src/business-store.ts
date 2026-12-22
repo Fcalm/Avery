@@ -106,7 +106,12 @@ export class BusinessStore {
     this.resumeService = new ResumeService({ repository: this.resumes });
     this.jobService = new JobService({ repository: this.jobs });
     this.applicationService = new ApplicationService({ repository: this.applications });
-    this.profileService = new ProfileService({ repository: this.profiles, db: this.db, attachmentLifecycle: this.attachmentLifecycle, workspaceOperations: this.workspaceOperations });
+    this.profileService = new ProfileService({
+      repository: this.profiles,
+      workspaceOperations: this.workspaceOperations,
+      synchronizeAttachments: (items) => this.attachmentLifecycle.SynchronizeProfileLinks(items),
+      audit: (action, change) => WriteAudit(this.db, 'user', action, 'profile', 'profile.json', change),
+    });
     this.settingsService = new SettingsService({ db: this.db });
     this.cronTaskService = new CronTaskService(this.cronTasks);
     this.workspaceService = new WorkspaceService({
@@ -401,7 +406,12 @@ export class BusinessStore {
   /** 仅供宿主在 Agent 保存前读取；不作为 Renderer IPC 能力暴露。 */
   ReadProfilesSnapshot(): Promise<import('@avery/agent-sdk').ProfileSnapshotItem[]> { return this.profileService.ReadSnapshot(); }
   /** 原子写入档案；检测到外部修改时除非强制覆盖（保留应用版本）否则拒绝。 */
-  SaveProfiles(items: any[], force = false): any { return this.profileService.Save(items, force); }
+  SaveProfiles(input: unknown, force = false) {
+    if (Array.isArray(input)) return this.profileService.Save(input, force);
+    const {item, items} = MergeProfile(this.profiles.ReadForChange(), input);
+    this.profileService.Save(items, false);
+    return {id:item.id, version:ProfileVersion(item), updatedAt:item.updatedAt};
+  }
   /** 重新加载磁盘档案版本并更新基线，供冲突界面「重新加载磁盘版本」使用。 */
   ReloadProfiles(): any { return this.profileService.Reload(); }
   /** 返回档案最近一次读写维护的哈希基线，供外部修改检测使用。 */

@@ -11,6 +11,8 @@ export type { NormalizedError } from './error-normalizer';
 export { CreateResumeDocumentMarkup } from './resume-template';
 export type { ResumeDocumentInput } from './resume-template';
 export * from './resume-data';
+export { CreateProfileContentJsonSchema, ProfileSupplementSection, ProfileTemplateForCategory, ProfileTemplateSections } from './profile-content';
+export type { ProfileTemplateField, ProfileTemplateSection } from './profile-content';
 export { JobQuerySchema, ParseJobQuery } from './job-query';
 export type { JobQueryInput, JobQuery, JobLibraryView, JobQueryResult } from './job-query';
 export { JobCollectionInputSchema, JobCollectionLimits } from './job-collection';

@@ -8,10 +8,89 @@ import {
   IsProfileDateValue,
   ProfileTemplateForCategory,
   ProfileTemplateSections,
+  PrepareProfileEdit,
   UpdateProfileField,
 } from '../../../src/features/profile/profileDraft';
 
 describe('档案草稿模板', () => {
+  it('未分区的 Agent 档案回填字段别名，修改一个字段后保留其他资料', () => {
+    const original = { id: 'personal', category: 'application' as const, title: '基本信息', content: '姓名：用户\n性别：男\n出生年月：2005.01\n电话：13800000000\n现居城市：广州\nGitHub：https://github.com/example\n备注：保留完整说明' };
+    const { draft, mode } = PrepareProfileEdit(original);
+    expect(mode).toBe('fields');
+    expect(GetProfileField(draft.content, '个人信息', '姓名')).toBe('用户');
+    expect(GetProfileField(draft.content, '个人信息', '出生日期')).toBe('2005.01');
+    expect(GetProfileField(draft.content, '个人信息', '手机号码')).toBe('13800000000');
+    expect(GetProfileField(draft.content, '个人信息', '现居住地')).toBe('广州');
+    expect(GetProfileField(draft.content, '补充内容', '原有内容')).toBe('GitHub：https://github.com/example\n备注：保留完整说明');
+    const content = UpdateProfileField(draft.content, '个人信息', '现居住地', '南昌');
+    expect(GetProfileField(content, '个人信息', '现居住地')).toBe('南昌');
+    expect(GetProfileField(content, '个人信息', '姓名')).toBe('用户');
+    expect(content).toContain('GitHub：https://github.com/example');
+    expect(PrepareProfileEdit({ ...draft, content }).draft.content).toBe(content);
+    expect(original.content).not.toContain('[个人信息]');
+  });
+
+  it('教育和求职意向兼容旧字段名，未定义的原文与自定义选项仍完整保留', () => {
+    const education = PrepareProfileEdit({ id: 'education', category: 'education', title: '教育经历', content: '学校：示例大学\n专业：工商管理\n入学时间：2023.09\n毕业时间：2027.06\nGPA：3.5/4' }).draft;
+    expect(GetProfileField(education.content, '教育经历', '学校名称')).toBe('示例大学');
+    expect(GetProfileField(education.content, '教育经历', '专业名称')).toBe('工商管理');
+    expect(GetProfileField(education.content, '教育经历', '结束时间')).toBe('2027.06');
+    expect(GetProfileField(education.content, '补充内容', '原有内容')).toBe('GPA：3.5/4');
+    const preference = PrepareProfileEdit({ id: 'preference', category: 'job_intention', title: '求职意向', content: '目标岗位：产品经理\n求职城市：广州\n到岗时间：两周内\n求职类型：实习' }).draft;
+    expect(GetProfileField(preference.content, '求职意向', '期望职能')).toBe('产品经理');
+    expect(GetProfileField(preference.content, '求职意向', '期望工作城市')).toBe('广州');
+    expect(GetProfileField(preference.content, '求职意向', '到岗时间')).toBe('两周内');
+    expect(preference.content).toContain('求职类型：实习');
+  });
+
+  it('其他资料与技能段落作为多行正文回填，不丢弃列表、网址和空行', () => {
+    const content = '- 沟通：负责跨组协作\n\n- 作品集：https://example.com/work';
+    const other = PrepareProfileEdit({ id: 'other', category: 'other', title: '个人素养', content });
+    expect(other.mode).toBe('fields');
+    expect(GetProfileField(other.draft.content, '其他资料', '资料说明')).toBe(content);
+    const skills = PrepareProfileEdit({ id: 'skill', category: 'skill_certificate', title: '专业技能', content });
+    expect(GetProfileField(skills.draft.content, '技能/证书', '说明')).toBe(content);
+    expect(PrepareProfileEdit(skills.draft).draft.content).toBe(skills.draft.content);
+  });
+
+  it('有重复经历字段、未知小节或自由正文时保留完整文本供编辑', () => {
+    for (const content of ['项目一：招聘助手\n角色：产品设计\n项目二：知识库\n角色：开发', '[项目详情]\n说明：第一段\n第二段', '独立设计并开发招聘助手。']) {
+      const original = { id: 'project', category: 'project' as const, title: '项目经历', content };
+      expect(PrepareProfileEdit(original)).toEqual({ draft: original, mode: 'text' });
+      expect(GetProfileDraftErrors(original, original, 'text')).toEqual({});
+    }
+    expect(GetProfileDraftErrors({ title: '项目经历', content: '' }, undefined, 'text')).toEqual({ 'profile-content': '请填写档案内容' });
+  });
+
+  it('已有不完整档案可局部修改，清空已有必填值或新增错误日期时仍校验', () => {
+    const { draft } = PrepareProfileEdit({ id: 'personal', category: 'application', title: '个人信息', content: '[基本信息]\n姓名：用户\n电话：13800000000' });
+    const modified = { ...draft, content: UpdateProfileField(draft.content, '个人信息', '手机号码', '13900000000') };
+    expect(GetProfileDraftErrors(modified, draft)).toEqual({});
+    const cleared = { ...modified, content: UpdateProfileField(modified.content, '个人信息', '姓名', '') };
+    expect(GetProfileDraftErrors(cleared, draft)[GetProfileFieldId('application', 0, 0)]).toBe('请填写姓名');
+    const invalidDate = { ...modified, content: UpdateProfileField(modified.content, '个人信息', '出生日期', '200501') };
+    expect(GetProfileDraftErrors(invalidDate, draft)[GetProfileFieldId('application', 0, 2)]).toContain('格式');
+  });
+
+  it('七类标准模板及多行字段再次编辑时保持内容，切换分类也保留原文', () => {
+    for (const category of Object.keys(ProfileTemplateSections) as Array<keyof typeof ProfileTemplateSections>) {
+      let content = ProfileTemplateForCategory(category);
+      for (const section of ProfileTemplateSections[category]) {
+        for (const field of section.fields) {
+          const value = field.multiline ? '第一段\n技术方案：https://example.com\n\n第二段' : field.date ? '2026-10' : field.options?.[0] ?? '已填写';
+          content = UpdateProfileField(content, section.title, field.label, value);
+        }
+      }
+      const item = { id: category, category, title: '资料', content };
+      expect(PrepareProfileEdit(item)).toEqual({ draft: item, mode: 'fields' });
+    }
+    const original = CreateProfileDraft('application');
+    const changed = ChangeProfileDraftCategory({ ...original, content: UpdateProfileField(original.content!, '个人信息', '姓名', '用户') }, 'other');
+    const prepared = PrepareProfileEdit({ ...changed, category: 'other', content: changed.content! });
+    expect(prepared.mode).toBe('text');
+    expect(prepared.draft.content).toBe(changed.content);
+  });
+
   it('每种档案分类创建时均使用本类型模板', () => {
     const expectedSections = {
       application: '个人信息', education: '教育经历', work: '工作经历', job_intention: '求职意向', project: '项目经历', skill_certificate: '技能/证书', other: '其他资料',

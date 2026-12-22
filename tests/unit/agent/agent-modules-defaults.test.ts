@@ -898,6 +898,33 @@ describe('agent-modules-defaults', () => {
     expect(context.pendingEdits.has('confirmation-1')).toBe(false);
   });
 
+  it.each(['basic', 'skill', 'quality'])('UpdateProfile 拒绝未声明分类 %s，允许模型在同一 Run 修正', async (category) => {
+    const save = vi.fn(async () => ({ count: 1 }));
+    const context = CreateToolContext({ ports: { ...CreateToolContext().ports, profileWrite: { Save: save } } });
+    const tools = CreateToolsModule(CreatePorts());
+    const update = (id: string, value: string) => tools.ExecuteToolCall({
+      id, type: 'function', function: { name: 'UpdateProfile', arguments: JSON.stringify({ items: [{ id: 'p1', category: value, title: '个人信息', content: '已确认的信息' }] }) },
+    }, context);
+    const invalid = await update('invalid-category', category);
+    expect(JSON.parse(invalid.content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_ARGUMENTS', message: expect.stringContaining('application, project, work, education, job_intention, skill_certificate, other') });
+    expect(invalid.disposition).not.toBe('pause');
+    expect(save).not.toHaveBeenCalled();
+    expect(JSON.parse((await update('corrected-category', 'application')).content)).toMatchObject({ ok: true, saved: true, count: 1 });
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it('UpdateProfile 的正文 Schema 与用户编辑器共用七类模板，前置读取提醒使用全大写', async () => {
+    const { ProfileCategoryValues, ProfileTemplateForCategory } = await import('../../../packages/contracts/src/index');
+    const tool = CreateToolsModule(CreatePorts()).GetToolDefinitions('application').find((entry) => entry.definition.function.name === 'UpdateProfile')!;
+    expect(tool.definition.function.description).toBe('Save changes to the user\'s profiles by replacing the entire stored list. Include every record to keep, including unchanged records, because omitted records are deleted. category must use an enum value declared in the Schema. Use when the user explicitly asks to add, edit, or organize profiles. USE AFTER CALLING READPROFILE.');
+    const parameters = tool.definition.function.parameters as { properties: { items: { description: string; items: { properties: Record<string, { description: string; enum?: string[] }> } } } };
+    const fields = parameters.properties.items.items.properties;
+    expect(fields.category.enum).toEqual([...ProfileCategoryValues]);
+    for (const category of ProfileCategoryValues) expect(fields.content.description).toContain(ProfileTemplateForCategory(category));
+    expect(fields.id.description).toContain('Preserve the id');
+    expect(parameters.properties.items.description).toContain('Omitted records are deleted');
+  });
+
   it('持久化 ledger 可在工具模块重建后按业务幂等键回放写结果', async () => {
     const entries = new Map<string, ToolLedgerEntry>();
     const ledger = {

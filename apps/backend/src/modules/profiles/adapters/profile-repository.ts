@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { GetNow } from './helpers';
-import { IsCurrentProfileCategory, ProfileItemToStorage, ProfileItemToDisplay } from './enum-map';
+import { ProfileItemsSchema } from '@avery/contracts';
+import { GetNow } from '../../../infra/sqlite/helpers';
+import { IsCurrentProfileCategory, ProfileItemToStorage, ProfileItemToDisplay } from '../../../infra/sqlite/enum-map';
 
 /** 档案的唯一事实源 profile.json；以临时文件写入后 fsync 原子替换，并维护哈希基线供外部修改检测。 */
 export class ProfileRepository {
@@ -11,6 +12,24 @@ export class ProfileRepository {
 
   constructor({ profilePath }: { profilePath: string }) {
     this.profilePath = profilePath;
+  }
+
+  /** 单条修改必须完整读出原档案。损坏、未知分类或已被外部改写时禁止按空列表覆盖。 */
+  ReadForChange() {
+    let raw: string;
+    try {
+      raw = readFileSync(this.profilePath, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && this.profileHash === null) return [];
+      throw error;
+    }
+    const hash = createHash('sha256').update(raw).digest('hex');
+    if (this.profileHash !== null && this.profileHash !== hash) {
+      throw Object.assign(new Error('档案文件已变更，请先在 Avery 重新加载。'), {code:'PROFILE_CONFLICT'});
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.items)) throw new Error('档案文件格式无效。');
+    return ProfileItemsSchema.parse(parsed.items.map(ProfileItemToDisplay));
   }
 
   /** 写入统计专用只读快照，不刷新 profileHash，避免把外部改动认可为新的写入基线。 */
@@ -57,12 +76,14 @@ export class ProfileRepository {
   /** 通过临时文件、fsync 和原子替换保存档案；检测到外部修改时除非强制覆盖否则拒绝。 */
   Save(items: any[], force = false): { count: number; hash: string } {
     if (!Array.isArray(items)) throw new Error('Profiles payload is invalid.');
+    // Agent 直接调用业务端口，不经过 IPC 校验；两条入口必须在写文件前使用同一契约。
+    const validated = ProfileItemsSchema.parse(items.map(ProfileItemToDisplay));
     if (this.IsModified() && !force) {
       const conflict = new Error('The profile file was modified outside the application.') as Error & { code: string };
       conflict.code = 'PROFILE_CONFLICT';
       throw conflict;
     }
-    const payload = { schemaVersion: 1, updatedAt: GetNow(), items: items.map(ProfileItemToStorage) };
+    const payload = { schemaVersion: 1, updatedAt: GetNow(), items: validated.map(ProfileItemToStorage) };
     const temporaryPath = `${this.profilePath}.tmp`;
     const raw = JSON.stringify(payload, null, 2);
     const descriptor = openSync(temporaryPath, 'w');
@@ -74,7 +95,7 @@ export class ProfileRepository {
     }
     renameSync(temporaryPath, this.profilePath);
     this.profileHash = createHash('sha256').update(raw).digest('hex');
-    return { count: items.length, hash: this.profileHash };
+    return { count: validated.length, hash: this.profileHash };
   }
 
   /** 重新读取磁盘档案并更新哈希基线，供冲突界面「重新加载磁盘版本」使用。 */

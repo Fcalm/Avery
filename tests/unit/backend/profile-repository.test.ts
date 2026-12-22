@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ProfileRepository } from '../../../apps/backend/src/electron/repositories/profile-repository';
+import { ProfileCategoryValues } from '../../../packages/contracts/src/enums';
+import { ProfileRepository } from '../../../apps/backend/src/modules/profiles/adapters/profile-repository';
 
 const temporaryRoots: string[] = [];
 
@@ -11,6 +12,58 @@ afterEach(async () => {
 });
 
 describe('ProfileRepository', () => {
+  it('单条合并前遇到损坏或未识别的磁盘记录必须停止，不覆盖原文',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'avery-profile-change-'));
+    temporaryRoots.push(root);
+    const profilePath=join(root,'profile.json');
+    const repository=new ProfileRepository({profilePath});
+    expect(repository.ReadForChange()).toEqual([]);
+    for (const raw of ['{','{}','{"items":[{"category":"unknown"}]}']) {
+      await writeFile(profilePath,raw);
+      expect(()=>repository.ReadForChange()).toThrow();
+      expect(await readFile(profilePath,'utf8')).toBe(raw);
+    }
+  });
+  it('所有当前分类保存后均可读取，兼容历史中文分类', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'avery-profile-roundtrip-'));
+    temporaryRoots.push(root);
+    const repository = new ProfileRepository({ profilePath: join(root, 'profile.json') });
+    const items = ProfileCategoryValues.map((category) => ({ id: `p-${category}`, category, title: category, content: '完整正文\n第二行' }));
+    expect(repository.Save(items).count).toBe(items.length);
+    expect(await repository.ReadSnapshot()).toEqual(items);
+    const reloaded = new ProfileRepository({ profilePath: join(root, 'profile.json') });
+    expect(reloaded.Load([]).items).toEqual(items);
+    expect(reloaded.Save([{ id: 'p-legacy', category: '个人信息', title: '信息', content: '已有中文分类' }]).count).toBe(1);
+    expect(await reloaded.ReadSnapshot()).toEqual([{ id: 'p-legacy', category: 'application', title: '信息', content: '已有中文分类' }]);
+    expect(reloaded.Save([]).count).toBe(0);
+    expect(await reloaded.ReadSnapshot()).toEqual([]);
+  });
+
+  it.each(['basic', 'skill', 'quality', 'personal_info', 'projects', undefined])('分类 %s 在写入前拒绝，原档案和哈希保持完整', async (category) => {
+    const root = await mkdtemp(join(tmpdir(), 'avery-profile-invalid-'));
+    temporaryRoots.push(root);
+    const profilePath = join(root, 'profile.json');
+    const repository = new ProfileRepository({ profilePath });
+    const original = { id: 'p1', category: 'work', title: '工作经历', content: '原正文' };
+    repository.Save([original]);
+    const before = await readFile(profilePath, 'utf8');
+    const hash = repository.GetHash();
+    expect(() => repository.Save([original, { id: 'p2', category, title: '新增内容', content: '新正文' }], true)).toThrow();
+    expect(await readFile(profilePath, 'utf8')).toBe(before);
+    expect(repository.GetHash()).toBe(hash);
+    expect(await repository.ReadSnapshot()).toEqual([original]);
+  });
+
+  it('拒绝重复 ID 与不完整项，避免写入成功后无法逐项读取', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'avery-profile-identity-'));
+    temporaryRoots.push(root);
+    const repository = new ProfileRepository({ profilePath: join(root, 'profile.json') });
+    const item = { id: 'p1', category: 'other', title: '其他资料', content: '正文' };
+    expect(() => repository.Save([item, item])).toThrow('Profile ids must be unique');
+    expect(() => repository.Save([{ id: 'p1' }])).toThrow();
+    expect(await repository.ReadSnapshot()).toEqual([]);
+  });
+
   it('统计快照读取实际原文，但不刷新外部改动检测的哈希基线', async () => {
     const root = await mkdtemp(join(tmpdir(), 'avery-profile-changes-'));
     temporaryRoots.push(root);

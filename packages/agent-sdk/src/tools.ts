@@ -329,6 +329,8 @@ export interface ToolPorts {
     Export(input: { resume: ResumeSnapshot; format: 'pdf' | 'png'; sessionId: string; signal?: AbortSignal }): Promise<{ fileId: string; fileName: string; mimeType: 'application/pdf' | 'image/png'; resumeId: string; resumeRevision: number; sizeBytes: number; sha256: string }>;
   };
   resumeWrite: ResumeWritePort;
+  /** 读取最新持久化档案，避免同一 Run 保存后仍回传启动时的旧快照。 */
+  profileRead?: { ReadSnapshot(): Promise<ProfileSnapshotItem[]> };
   profileWrite?: ProfileWritePort;
   jobSearch?: JobSearchPort;
   /** @deprecated 旧模块类型兼容；生产宿主只提供jobLibrary。 */

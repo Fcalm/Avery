@@ -1,6 +1,7 @@
 import type { ProfileCategory } from '../../types/domain';
 import { ProfileCategoryLabel } from '../../shared/utils/format';
 import { ProfileTemplateSections } from './profileDraft';
+import { ProfileSupplementSection } from '@avery/contracts';
 
 /** 档案正文是「[小节] + 字段：值」的行式文本；此处解析为只读视图所需的分节结构。 */
 export interface ProfileViewSection {
@@ -36,7 +37,7 @@ export function ParseProfileSections(content: string): ProfileViewSection[] {
       continue;
     }
     const fieldMatch = line.match(/^([^：:]{1,40})[：:](.*)$/);
-    const template = Object.values(ProfileTemplateSections).flat().find((section) => section.title === current?.title);
+    const template = [...Object.values(ProfileTemplateSections).flat(), ProfileSupplementSection].find((section) => section.title === current?.title);
     if (multilineField && (!fieldMatch || !template?.fields.some((field) => field.label === fieldMatch[1].trim()))) {
       multilineField.value += `\n${rawLine}`;
       continue;

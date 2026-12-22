@@ -224,7 +224,7 @@ const WriteArgsSchemas: Record<string, z.ZodTuple> = {
   'workspace:applications-upsert': z.tuple([ApplicationUpsertSchema, Revision]),
   'workspace:applications-move-status': z.tuple([EntityId, z.string().min(1).max(50), Revision]),
   'workspace:applications-delete': z.tuple([EntityId]),
-  'workspace:profiles-save': z.tuple([ProfileItemsSchema, z.boolean().optional()]),
+  'workspace:profiles-save': z.tuple([z.union([ProfileItemsSchema, ProfileChange]), z.boolean().optional()]),
   'workspace:resume-revisions-restore': z.tuple([EntityId, EntityId, Revision]),
   'workspace:resume-revisions-delete': z.tuple([EntityId, EntityId]),
   'workspace:import-attachment': z.tuple([z.string().max(1000), z.string().max(100).optional()]),

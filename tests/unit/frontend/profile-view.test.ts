@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { BuildProfilePlainText, CompareProfileCategory, GetProfileSummary, ParseProfileSections } from '../../../src/features/profile/profileView';
 
 describe('ParseProfileSections', () => {
+  it('补充内容中的任意字段名、网址与多行原文均保留到展示和复制结果', () => {
+    const extra = 'GitHub：https://github.com/example\n备注：其他资料\n\n完整说明';
+    const content = `[个人信息]\n姓名：用户\n\n[补充内容]\n原有内容：${extra}`;
+    const sections = ParseProfileSections(content);
+    expect(sections[1]).toEqual({ title: '补充内容', fields: [{ label: '原有内容', value: extra }] });
+    expect(BuildProfilePlainText(sections)).toBe('[个人信息]\n姓名：用户\n\n[补充内容]\n原有内容：' + extra);
+  });
   it('把「[小节] + 字段：值」正文解析为分节字段结构', () => {
     const content = '[教育经历]\n学校名称：同济大学\n开始时间：2015-09\n\n[项目经历]\n项目名称：结算中心改版\n项目角色：主导设计';
     expect(ParseProfileSections(content)).toEqual([

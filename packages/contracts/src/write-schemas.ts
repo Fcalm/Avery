@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ResumeDataSchema } from './resume-data';
-import { JobSeekingTypeValues } from './enums';
+import { JobSeekingTypeValues, ProfileCategoryValues } from './enums';
 
 const GoalIdentitySchema = z.object({ sessionId: z.string().trim().min(1).max(200), requestId: z.string().trim().min(1).max(200) });
 export const AgentGoalChangeSchema = z.discriminatedUnion('action', [
@@ -102,14 +102,15 @@ export const SettingsSubmitSchema = z.object({
   closeTaskTabs: z.boolean().optional(),
 }).passthrough();
 
-/** 档案单项：id 为结构必需。 */
+/** 档案单项必须与读取契约一致，防止成功写入后因分类非法而被读取端隐藏。 */
 export const ProfileItemSchema = z.object({
   id: z.string().min(1).max(200),
-  category: z.string().min(1).max(100).optional(),
-  title: z.string().min(1).max(500).optional(),
-  content: z.string().max(50000).optional(),
+  category: z.enum(ProfileCategoryValues),
+  title: z.string().min(1).max(500),
+  content: z.string().max(50000),
   updatedAt: z.number().optional(),
 }).passthrough();
 
 /** 档案保存输入：单项数组，整体规模有上限。 */
-export const ProfileItemsSchema = z.array(ProfileItemSchema).max(500);
+export const ProfileItemsSchema = z.array(ProfileItemSchema).max(500)
+  .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'Profile ids must be unique.');
