@@ -128,14 +128,6 @@ export async function GetBrowserRuntimeStatus(probeConnection = false) {
   return Unwrap(await platformClient.agent.GetBrowserRuntimeStatus(probeConnection));
 }
 
-export async function GetCronBrowserAccess() {
-  return Unwrap(await platformClient.agent.GetCronBrowserAccess());
-}
-
-export async function RevokeCronBrowserAccess(cronTaskId: string) {
-  return Unwrap(await platformClient.agent.RevokeCronBrowserAccess({ cronTaskId }));
-}
-
 /** 更新在途 Run 的确认权限；无在途 Run 时由下一次 Send 携带当前值。 */
 export async function UpdateAgentConfirmationMode(requestId: string, confirmationMode: ConfirmationMode) {
   return Unwrap(await platformClient.agent.UpdateConfirmationMode(requestId, confirmationMode));

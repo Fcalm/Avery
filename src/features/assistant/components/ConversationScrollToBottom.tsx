@@ -4,10 +4,11 @@ import { Icon } from '../../../shared/components/Icon';
 interface ConversationScrollToBottomProps {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   onScrollToBottom: () => void;
+  running: boolean;
 }
 
 /** 只观察对话主滚动区，工具详情的内部滚动不影响按钮；按会话挂载以隔离显示状态。 */
-export function ConversationScrollToBottom({ scrollContainerRef, onScrollToBottom }: ConversationScrollToBottomProps) {
+export function ConversationScrollToBottom({ scrollContainerRef, onScrollToBottom, running }: ConversationScrollToBottomProps) {
   const [visible, setVisible] = useState(false);
 
   useLayoutEffect(() => {
@@ -36,8 +37,13 @@ export function ConversationScrollToBottom({ scrollContainerRef, onScrollToBotto
     };
   }, [scrollContainerRef]);
 
-  if (!visible) return null;
-  return <button className="conversation-scroll-bottom" type="button" aria-label="回到对话底部" title="回到底部" onClick={onScrollToBottom}>
-    <Icon name="chevron-down" size={16} />
+  if (!visible && !running) return null;
+  return <button className="conversation-scroll-bottom" data-running={running ? 'true' : undefined} type="button" aria-label={running ? '正在运行，点击回到对话底部' : '回到对话底部'} title={running ? '正在运行 · 回到底部' : '回到底部'} onClick={onScrollToBottom}>
+    {running && <svg className="conversation-scroll-running" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+      <circle cx="5" cy="14" r="2" />
+      <circle cx="12" cy="14" r="2" />
+      <circle cx="19" cy="14" r="2" />
+    </svg>}
+    <span className="conversation-scroll-arrow" aria-hidden="true"><Icon name="chevron-down" size={16} /></span>
   </button>;
 }

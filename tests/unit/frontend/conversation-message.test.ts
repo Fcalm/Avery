@@ -36,6 +36,21 @@ describe('对话组件内容与默认状态', () => {
     expect(note).toBeGreaterThan(-1);
     expect(html).toContain('role="status"');
   });
+  it('对话区隐藏交付和续跑审核卡片，显示审核状态与最终报告', () => {
+    const html = Render({ ...presentation, parts: [
+      { id: 'resume-review', stepId: 's1', type: 'goal_review', phase: 'resume', status: 'continue', summary: '续跑审核摘要' },
+      ...presentation.parts,
+      { id: 'stop-review', stepId: 's2', type: 'goal_review', phase: 'stop', status: 'achieved', summary: '交付审核摘要' },
+    ] });
+    expect(html).not.toContain('交付审核');
+    expect(html).not.toContain('续跑审核');
+    expect(html).toContain('已准备好');
+    const running = Render({ ...presentation, status: 'running', parts: [
+      { id: 'review', stepId: 's1', type: 'goal_review', phase: 'resume', status: 'reviewing', summary: '续跑审核摘要' },
+    ] });
+    expect(running).toContain('正在审核目标');
+    expect(running).not.toContain('续跑审核');
+  });
   it('压缩请求在过程投影到达前使用同一工作动画，终态不会重复或残留动画', () => {
     const pending = renderToStaticMarkup(createElement(ConversationMessage, { message: { id: 'reply-compact', role: 'assistant', content: '' }, working: true, onOpenResource: () => undefined }));
     expect(pending).toContain('conversation-work-art');

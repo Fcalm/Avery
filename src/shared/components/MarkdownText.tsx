@@ -66,21 +66,32 @@ function SafeHref(value: string) {
   return null;
 }
 
+function InlineQuote({ children }: { children: ReactNode }) {
+  return <>‘<span className="markdown-inline-quote">{children}</span>’</>;
+}
+
+function StyleInlineQuotes(value: string) {
+  return value.split(/‘([^‘’\r\n]+)’/g).map((part, index) => index % 2 === 0 ? part : <InlineQuote key={index}>{part}</InlineQuote>);
+}
+
 function InlineText({ value }: { value: string }) {
   const { resources = [], onOpenResource } = useContext(MarkdownResources);
-  const tokens = value.split(/(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*|\[[^\]]+\]\([^\s)]+\))/g);
+  const tokens = value.split(/(`[^`]+`|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*]+\*|\[[^\]]+\]\([^\s)]+\)|‘[^‘’\r\n]+’)/g);
   return <>{tokens.map((token, index) => {
     if (!token) return null;
     if (token.startsWith('`') && token.endsWith('`')) return <code key={index}>{token.slice(1, -1)}</code>;
-    if (token.startsWith('**') && token.endsWith('**')) return <strong key={index}>{token.slice(2, -2)}</strong>;
-    if (token.startsWith('~~') && token.endsWith('~~')) return <s key={index}>{token.slice(2, -2)}</s>;
-    if (token.startsWith('*') && token.endsWith('*')) return <em key={index}>{token.slice(1, -1)}</em>;
+    const quote = token.match(/^‘([^‘’\r\n]+)’$/);
+    if (quote) return <InlineQuote key={index}><InlineText value={quote[1]} /></InlineQuote>;
+    if (token.startsWith('**') && token.endsWith('**')) return <strong key={index}>{StyleInlineQuotes(token.slice(2, -2))}</strong>;
+    if (token.startsWith('~~') && token.endsWith('~~')) return <s key={index}>{StyleInlineQuotes(token.slice(2, -2))}</s>;
+    if (token.startsWith('*') && token.endsWith('*')) return <em key={index}>{StyleInlineQuotes(token.slice(1, -1))}</em>;
     const link = token.match(/^\[([^\]]+)\]\(([^\s)]+)\)$/);
     if (link) {
+      const label = StyleInlineQuotes(link[1]);
       const resource = MatchConversationResourceHref(link[2], resources);
-      if (resource && onOpenResource) return <a key={index} className="conversation-inline-resource" href={link[2]} onClick={(event) => { event.preventDefault(); onOpenResource(resource); }}>{link[1]}</a>;
+      if (resource && onOpenResource) return <a key={index} className="conversation-inline-resource" href={link[2]} onClick={(event) => { event.preventDefault(); onOpenResource(resource); }}>{label}</a>;
       const href = SafeHref(link[2]);
-      return href ? <a key={index} href={href} target="_blank" rel="noreferrer">{link[1]}</a> : <Fragment key={index}>{link[1]}</Fragment>;
+      return href ? <a key={index} href={href} target="_blank" rel="noreferrer">{label}</a> : <Fragment key={index}>{label}</Fragment>;
     }
     return <Fragment key={index}>{token}</Fragment>;
   })}</>;

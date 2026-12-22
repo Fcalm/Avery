@@ -1,14 +1,14 @@
 /* 命令面板与原型同源：只保留分组和 32px 单行选项，不额外增加标题或快捷键栏。 */
 .composer { position: relative; container-type: inline-size; }
 .slash-input-root { min-width: 0; }
-.slash-palette { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; z-index: 12; overflow: hidden; border: 1px solid var(--border-2); border-radius: var(--r-card); background: var(--raised); box-shadow: 0 14px 48px -15px rgba(24,24,27,.21); transform-origin: center bottom; }
+.slash-palette { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; z-index: 12; overflow: hidden; border: 1px solid var(--border-2); border-radius: var(--r-card); background: var(--raised); box-shadow:var(--menu-shadow); transform-origin: center bottom; }
 .slash-palette.is-open { animation: slash-panel-in .18s var(--ease) both; }
 .slash-palette.is-closing { animation: slash-panel-out .12s ease-in both; pointer-events: none; }
 .slash-list { overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
 .slash-group { height: 20px; padding: 3px 8px 1px; color: var(--text-3); font-size: 10px; line-height: 16px; }
-.slash-option { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); line-height: 20px; text-align: left; }
-.slash-option[aria-selected="true"] { background: var(--surface-2); }
-.slash-option[aria-selected="true"] .slash-glyph { color: var(--accent); }
+.slash-option { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; min-height: 32px; padding: 4px 8px; border: 0; border-radius: calc(var(--select-radius) - 4px - 1px); background: transparent; color: var(--text-2); line-height: 20px; text-align: left; }
+.slash-option[aria-selected="true"] { background:var(--select-selected-bg); color:var(--select-selected-ink); }
+.slash-option[aria-selected="true"] :is(.slash-glyph,.slash-option-title,.slash-description,.slash-token,.slash-enter) { color:inherit; }
 .slash-option-title > .slash-glyph { margin-right: 8px; color: var(--text-2); }
 .slash-option-main { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
 .slash-option-title { flex: none; color: var(--text); font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }

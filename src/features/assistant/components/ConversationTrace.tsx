@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentTraceEvent } from '@avery/contracts';
 import { Icon, type IconName } from '../../../shared/components/Icon';
+import { SearchInput } from '../../../shared/components/SearchInput';
 import { BuildTimeline, CreateTraceTokenUsage, FormatPayload, PayloadSections, type TimelineEvent, type TraceSummary, type TraceTokenUsage } from './traceModel';
 import { CalculateTokenSharePercent } from '../usagePresentation';
 
@@ -154,8 +155,7 @@ function ConversationTrace({ traces, sessionTokenUsage, title, onSelectTrace }: 
   return <div className="trace">
     <div className="tr-left">
       <div className="tr-search">
-        <Icon name="search" size={14} />
-        <input value={query} onChange={(event) => setQuery(event.target.value)} type="search" placeholder="搜索轨迹内容或 role" aria-label="搜索轨迹" />
+        <SearchInput leadingIconSize={14} value={query} onValueChange={setQuery} placeholder="搜索轨迹内容或 role" aria-label="搜索轨迹" />
         <div className="menu-wrap" ref={filterRef}>
           <button className={`tr-filter${role !== 'all' ? ' on' : ''}`} type="button" aria-expanded={filterOpen} aria-haspopup="menu" onClick={() => setFilterOpen((current) => !current)}>
             <span>{activeRole.label}</span>

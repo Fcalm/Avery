@@ -18,7 +18,7 @@ import { ApplyResumeDraft, useResumeDraft } from '../../resume/resumeDraft';
 import { UserMessage } from '../components/UserMessage';
 import { ParseCompactCommand } from '../composerCommands';
 import {
-  AcquireResumeEditLock, BindProjectEnvironment, CancelAgentRequest, CompactAgentSession, RespondToAgentInteraction, GetAgentObservability, GetAgentTraceEvents, GetProviderCatalog, GetSessionAssistantState, ImportAttachmentFile,
+  AcquireResumeEditLock, BindProjectEnvironment, CancelAgentRequest, CompactAgentSession, RespondToAgentInteraction, GetAgentObservability, GetAgentTraceEvents, GetProviderCatalog, GetSessionAssistantState,
   ReleaseResumeEditLock, ReloadAgentSession, SelectAgentProjectDirectory, SendAgentRequest, SubscribeAgentStream, UpdateAgentConfirmationMode, UpdateAgentReasoningEffort,
 } from '../../../features/assistant/api/agentQueries';
 import { Button, DialogButton, Modal, Select } from '../../../shared/components/UI';
@@ -29,6 +29,9 @@ import { CalculateTokenSharePercent, CreateSessionTokenUsage, CreateSessionUsage
 import { ConversationTrace } from '../../assistant/components/ConversationTrace';
 import type { ChatMessage, PageId } from '../../../types/domain';
 import { useSessionValue } from '../useSessionValue';
+import { useComposerAttachments, type ComposerAttachment } from '../useComposerAttachments';
+import { useConversationFileDrop } from '../useConversationFileDrop';
+import { MaxComposerAttachments } from '../composerFiles';
 import { ConversationMessage } from '../components/ConversationMessage';
 import { ConversationScrollToBottom } from '../components/ConversationScrollToBottom';
 import { ComposerInput } from '../components/ComposerInput';
@@ -105,9 +108,6 @@ function GetDefaultReasoningEffort(options: ReasoningEffort[]) {
   return options.includes('medium') ? 'medium' : options[0] ?? 'medium';
 }
 
-type ComposerAttachment =
-  | { id: string; name: string; status: 'uploading' }
-  | { id: string; name: string; path: string; status: 'ready' };
 type AgentTodo = NonNullable<AgentStreamEvent['task']>;
 /** 单个会话的 Todo 状态：todos 是该会话已创建的条目，active 表示该会话已有带 Todo 的运行。 */
 interface AgentTaskState { todos: AgentTodo[]; active: boolean; }
@@ -165,7 +165,7 @@ function WriteConversationComposerStates(states: Record<string, StoredConversati
 }
 
 function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => void; toolbar?: ReactNode }) {
-  const { activeConversationId, setActiveConversationId, currentResumeId, setCurrentResumeId, resumePanelOpen, setResumePanelOpen, assistantView, ShowNotice, composerSeed, setComposerSeed, workspaceMode, setWorkspaceMode } = useUiStore();
+  const { activeConversationId, setActiveConversationId, currentResumeId, setCurrentResumeId, resumePanelOpen, setResumePanelOpen, assistantView, setAssistantView, ShowNotice, composerSeed, setComposerSeed, workspaceMode, setWorkspaceMode } = useUiStore();
   const conversations = useConversations();
   const resumes = useResumes();
   const settings = useSettings();
@@ -187,8 +187,9 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
   const [goal, , setGoalForSession, goalVersions] = useSessionValue<AgentGoalState | undefined>(activeConversationId, undefined);
   const composerDraftRef = useRef(composer);
   composerDraftRef.current = composer;
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const [attachmentErrors, setAttachmentErrors] = useState<string[]>([]);
+  const { attachments, attachmentErrors, setAttachments, setAttachmentsForSession, AddFiles, DismissAttachmentError, RemoveAttachment } = useComposerAttachments(
+    activeConversationId, () => ShowNotice(`最多可添加 ${MaxComposerAttachments} 个附件，超出部分未添加。`, 'warning'),
+  );
   const [projectEnvironment, setProjectEnvironment] = useState<{ projectId: string | null; name: string } | null>(null);
   const [permission, setPermission] = useState<ConfirmationMode>('always_confirm');
   const [showPermission, setShowPermission] = useState(false);
@@ -816,6 +817,10 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
     }
     if (activeConversationId && activeRequestsRef.current.has(activeConversationId)) { ShowNotice('已有任务正在执行，请等待本轮结束或回到原会话停止任务。', "info"); return; }
     if (/^\/reload(?:-session)?\s*$/.test(composer)) { setReloadCommandTrigger((revision) => revision + 1); return; }
+    if (attachments.length > MaxComposerAttachments) {
+      ShowNotice(`每条消息最多添加 ${MaxComposerAttachments} 个附件，请移除多余附件后再发送。`, 'warning');
+      return;
+    }
     if (attachments.some((attachment) => attachment.status === 'uploading')) {
       ShowNotice('附件仍在上传，请完成后再发送。', "warning");
       return;
@@ -890,7 +895,7 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
         setComposer((current) => current || composer);
         setSelectedSkillForSession(targetId, (current) => current ?? selectedSkill);
         setComposerModeForSession(targetId, (current) => current ?? composerMode);
-        setAttachments((current) => [...current, ...readyAttachments.filter((attachment) => !current.some((item) => item.id === attachment.id))]);
+        setAttachmentsForSession(targetId, (current) => [...current, ...readyAttachments.filter((attachment) => !current.some((item) => item.id === attachment.id))]);
       }
       // 保留用户输入和已落盘的过程；启动失败也不能删除已经执行过工具的记录。
       await RefreshWorkspacePreservingMessages();
@@ -962,41 +967,18 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
   function HandleFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (files.length === 0) return;
-
-    const availableSlots = Math.max(0, 10 - attachments.length);
-    const acceptedFiles = files.slice(0, availableSlots);
-    if (acceptedFiles.length < files.length) ShowNotice('最多可添加 10 个附件，超出部分未添加。', "warning");
-    if (acceptedFiles.length === 0) return;
-
-    const pendingAttachments = acceptedFiles.map((file) => ({ id: crypto.randomUUID(), name: file.name, status: 'uploading' as const }));
-    // 先提交本地占位状态，让标签在启动 IPC 导入前进入下一次渲染。
-    setAttachments((current) => [...current, ...pendingAttachments]);
-    // 延后到当前输入事件结束后启动导入，确保大文件的桥接/序列化不会挡住首帧占位标签。
-    window.setTimeout(() => {
-      void Promise.all(acceptedFiles.map(async (file, index) => {
-        const pending = pendingAttachments[index];
-        if (!pending) return;
-        try {
-          const attachment = await ImportAttachmentFile(file);
-          setAttachments((current) => current.map((item) => item.id === pending.id
-            ? { id: pending.id, name: attachment.name, path: attachment.uri, status: 'ready' }
-            : item));
-        } catch (error) {
-          setAttachments((current) => current.filter((item) => item.id !== pending.id));
-          const reason = error instanceof Error && error.message.trim() ? error.message : '未知错误';
-          setAttachmentErrors((current) => [...current, `${file.name} 上传失败：${reason}`]);
-        }
-      }));
-    }, 0);
+    AddFiles(files);
   }
 
-  function DismissAttachmentError() {
-    setAttachmentErrors((current) => current.slice(1));
-  }
-
-  function RemoveAttachment(id: string) {
-    setAttachments((current) => current.filter((item) => item.id !== id));
+  function HandleDroppedFiles(files: File[], hasDirectories: boolean) {
+    if (hasDirectories) ShowNotice('暂不支持上传文件夹，请拖入其中的文件。', 'warning');
+    if (!files.length) {
+      if (!hasDirectories) ShowNotice('未能读取拖入的文件，请使用上传按钮重试。', 'warning');
+      return;
+    }
+    setAssistantView('chat');
+    AddFiles(files);
+    requestAnimationFrame(() => composerInputRef.current?.focus({ preventScroll: true }));
   }
 
   function AttachmentUploadStatus(attachment: ComposerAttachment) {
@@ -1134,6 +1116,11 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
   const shouldShowGoal = goal && activeConversationId && goal.status !== 'cancelled';
   const shouldShowTodo = !isNewThread && agentTasks.active && agentTodos.length > 0;
   const hasComposerBlocker = Boolean(pendingQuestions || pendingEdit || pendingCronTask || pendingBrowserAction);
+  const isConversationRunning = Boolean(visibleRequestId || compacting?.sessionId === activeConversationId) && !hasComposerBlocker;
+  const fileDropEnabled = !compacting && !hasComposerBlocker;
+  const { rootRef: fileDropRef, isDraggingFiles, dropHandlers } = useConversationFileDrop({
+    enabled: fileDropEnabled, contextKey: `${activeConversationId ?? '__draft__'}:${assistantView}`, onFiles: HandleDroppedFiles,
+  });
   const reasoningEffortOptions = GetReasoningEffortOptions(model);
   const CurrentConfirmation = ConfirmationOptions.find((item) => item.id === permission) ?? ConfirmationOptions[0];
   const CurrentScenario = ScenarioOptions.find((item) => item.id === scenarioId) ?? ScenarioOptions[0];
@@ -1178,6 +1165,7 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
     <div className="ctx-pop" role="tooltip">
       <div className="cp-h">上下文使用</div>
       <div className="cp-big"><span className="cp-pct">{usage.tokens > 0 ? `${usage.percent}%` : '—'}</span><span className="cp-tok">{usage.tokens > 0 ? `${FormatTokenCount(usage.tokens)} / ${FormatTokenCount(usage.limit)} tokens` : `上限 ${FormatTokenCount(usage.limit)} tokens`}</span></div>
+      <progress className="cp-progress" max={100} value={usagePresentation.progress} aria-label="上下文占用率" aria-valuetext={usagePresentation.title} />
       <div className="cp-rows">
         <div className="cp-row"><span>累计请求</span><b>{usage.reportedRequestCount + usage.unreportedRequestCount} 次</b></div>
         <div className="cp-row dim"><span>剩余可用</span><b>{usage.tokens > 0 ? FormatTokenCount(Math.max(0, usage.limit - usage.tokens)) : '—'}</b></div>
@@ -1187,13 +1175,11 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
           <span><Icon name="lightning" size={13} />缓存命中率</span>
           <b>{cacheSharePercent === null ? '—' : `${cacheSharePercent}%`}</b>
         </div>
-        <div className="cp-cache-d">Σ命中输入 token ÷ Σ总 token</div>
       </div>
-      <div className="cp-note">{usagePresentation.title}</div>
     </div>
   </div>;
   const attachmentButton = <>
-    <input ref={inputRef} className="visually-hidden" type="file" multiple accept=".pdf,.doc,.docx,.txt,image/png,image/jpeg,image/gif,image/webp" onChange={HandleFiles} />
+    <input ref={inputRef} className="visually-hidden" type="file" multiple disabled={!fileDropEnabled} accept=".pdf,.doc,.docx,.txt,image/png,image/jpeg,image/gif,image/webp" onChange={HandleFiles} />
     <button className="cmp-btn icon-only" type="button" disabled={Boolean(compacting)} aria-label="上传文件" title="上传文件" onClick={() => inputRef.current?.click()}><Icon name="plus" size={15} /></button>
   </>;
   const sendButton = visibleRequestId || compacting ? <button className="send is-stop" type="button" onClick={HandleStop} aria-label="停止生成"><Icon name="stop" size={16} /></button> : <button className="send" type="button" disabled={isComposerComposing || isReloadingContext || (!composer.trim() && attachments.length === 0) || attachments.some((attachment) => attachment.status === 'uploading')} onClick={() => void HandleSend()} aria-label="发送消息" title="发送消息"><Icon name="arrow-bend-down-left" size={16} /></button>;
@@ -1212,13 +1198,18 @@ function AssistantPage({ onNavigate, toolbar }: { onNavigate: (page: PageId) => 
     </div>}
     {!hasComposerBlocker && attachments.length > 0 && <div className="composer-col"><div className="ctx">{attachments.map((attachment) => <span className="ctx-item" key={attachment.id} aria-busy={attachment.status === 'uploading'}>{AttachmentUploadStatus(attachment)}<span className="ctx-name">{attachment.name}</span><button className="ctx-x" type="button" aria-label={`移除 ${attachment.name}`} onClick={() => RemoveAttachment(attachment.id)}><Icon name="close" size={11} /></button></span>)}</div></div>}
   </>;
-  return <div className={`assistant-layout ${isComposerCompact ? 'is-composer-compact' : ''}`} style={{ '--assistant-main-min-width': `${ASSISTANT_MAIN_MIN_WIDTH}px` } as CSSProperties}>
+  return <div ref={fileDropRef} {...dropHandlers} className={`assistant-layout ${isComposerCompact ? 'is-composer-compact' : ''}`} style={{ '--assistant-main-min-width': `${ASSISTANT_MAIN_MIN_WIDTH}px` } as CSSProperties}>
+    {isDraggingFiles && <div className="conversation-file-drop" role="status" aria-live="polite">
+      <Icon name="upload-simple" size={32} />
+      <strong>{fileDropEnabled ? '松开即可上传文件' : compacting ? '上下文压缩中，暂时无法上传' : '请先处理当前确认，再添加附件'}</strong>
+      {fileDropEnabled && <span>最多 {MaxComposerAttachments} 个附件，单个文件不超过 5 MB</span>}
+    </div>}
     {assistantView === 'trace' ? <section className="assistant-main assistant-trace" aria-label="当前对话轨迹">{toolbar}<ConversationTrace traces={(observability?.traces ?? []).filter((trace) => trace.sessionId === activeConversationId)} sessionTokenUsage={sessionTokenUsage} title={conversation?.title ?? '新对话'} onSelectTrace={GetAgentTraceEvents} /></section> : <section className={`assistant-main ${isNewThread ? 'is-new-thread' : ''}`} style={{ '--composer-dock-height': `${composerDockHeight}px` } as CSSProperties}>
       {toolbar}
       {conversation?.messages.length ? <div className="conversation-viewport" key={conversation.id}>
         <div ref={messageListRef} className="message-list" tabIndex={-1}><div className="message-thread">{conversation.messages.map((message) => <article key={message.id} className={`chat-message ${message.role}`}>{message.role === 'assistant' ? <ConversationMessage message={message} working={compacting?.sessionId === conversation.id && message.id === `reply-${compacting.requestId}`} authorizedResources={conversationResources} onOpenResource={OpenConversationResource} /> : message.role === 'user' ? <UserMessage message={message} /> : <MarkdownText content={message.content} />}</article>)}</div></div>
         <div className="conversation-edge-haze is-top" aria-hidden="true" />
-        <ConversationScrollToBottom scrollContainerRef={messageListRef} onScrollToBottom={() => setScrollToBottomRequest((current) => current + 1)} />
+        <ConversationScrollToBottom scrollContainerRef={messageListRef} onScrollToBottom={() => setScrollToBottomRequest((current) => current + 1)} running={isConversationRunning} />
       </div> : null}
       <div className="composer-dock" ref={composerDockRef}>
         {isNewThread ? <div className="new-thread-intro">

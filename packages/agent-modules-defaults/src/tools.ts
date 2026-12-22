@@ -30,7 +30,7 @@ const ToolAliases: Record<string, string> = {
 function BuildRegistry(): RegisteredAgentTool[] {
   const registry: RegisteredAgentTool[] = [
     {
-      definition: CreateDefinition('Read', 'Read a user-authorized text attachment or a text file inside the session-bound project environment. Paths outside that environment are blocked.', { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false }),
+      definition: CreateDefinition('Read', 'Read a text segment from an authorized attachment or project file. Use to inspect the original source content.', { type: 'object', properties: { path: { type: 'string', minLength: 1, maxLength: 1000, description: 'Exact authorized attachment path or project-relative file path. Output may be truncated.' } }, required: ['path'], additionalProperties: false }),
       timeoutMs: 20000,
       isConcurrencySafe: true,
       sideEffect: 'none',
@@ -39,7 +39,7 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: (input) => [`file:${String(input?.path ?? '')}`],
     },
     {
-      definition: CreateDefinition('Glob', 'Match names among user-authorized attachments and files inside the session-bound project environment. This tool is read-only.', { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'], additionalProperties: false }),
+      definition: CreateDefinition('Glob', 'Find authorized files by filename or project-relative path. Use to locate a file.', { type: 'object', properties: { pattern: { type: 'string', minLength: 1, maxLength: 300, description: 'Case-insensitive filename/path pattern supporting *, ** and ?.' } }, required: ['pattern'], additionalProperties: false }),
       timeoutMs: 20000,
       isConcurrencySafe: true,
       sideEffect: 'none',
@@ -48,7 +48,7 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: () => ['workspace:glob'],
     },
     {
-      definition: CreateDefinition('Grep', 'Search text in user-authorized attachments and the session-bound project environment with a regular expression. This tool is read-only.', { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'], additionalProperties: false }),
+      definition: CreateDefinition('Grep', 'Search readable text segments in authorized files. Use a regular expression to locate relevant text.', { type: 'object', properties: { pattern: { type: 'string', minLength: 1, maxLength: 300, description: 'JavaScript regex without delimiters or flags. Matching ignores case and scans bounded file segments.' } }, required: ['pattern'], additionalProperties: false }),
       timeoutMs: 20000,
       isConcurrencySafe: true,
       sideEffect: 'none',
@@ -122,7 +122,18 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: () => ['profile'],
     },
     {
-      definition: CreateDefinition('AskUserQuestion', 'Ask up to three structured questions when essential information is missing. The final option must be Other.', { type: 'object', properties: { questions: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'object', properties: { id: { type: 'string' }, question: { type: 'string' }, options: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string' } } }, required: ['id', 'question', 'options'], additionalProperties: false } } }, required: ['questions'], additionalProperties: false }),
+      definition: CreateDefinition('AskUserQuestion', 'Ask the user for information required to continue the task. Use when the available information cannot determine an answer, then wait for the user response.', {
+        type: 'object', properties: { questions: {
+          type: 'array', minItems: 1, maxItems: 3,
+          items: {
+            type: 'object', properties: {
+              id: { type: 'string', minLength: 1, maxLength: 100, description: 'Unique id within this question batch.' },
+              question: { type: 'string', minLength: 1, maxLength: 500 },
+              options: { type: 'array', minItems: 1, maxItems: 3, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 200 }, description: 'Suggested answers. The Host appends Other and accepts free text.' },
+            }, required: ['id', 'question', 'options'], additionalProperties: false,
+          },
+        } }, required: ['questions'], additionalProperties: false,
+      }),
       timeoutMs: 10000,
       isConcurrencySafe: false,
       sideEffect: 'none',
@@ -150,11 +161,11 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: () => ['run:todos'],
     },
     {
-      definition: CreateDefinition('LoadSkill', 'Load a trusted Avery skill when its index matches the current task. Call it as the only tool in the batch and wait for the injected instructions. Omit resource to load SKILL.md first; load a listed resource only after the main skill is loaded.', {
+      definition: CreateDefinition('LoadSkill', 'Load a task-relevant skill and its resources. Call it alone when the skill index matches the task, loading the main instructions before its listed resources.', {
         type: 'object',
         properties: {
-          skillId: { type: 'string', minLength: 1, maxLength: 80 },
-          resource: { type: 'string', minLength: 1, maxLength: 240 },
+          skillId: { type: 'string', minLength: 1, maxLength: 80, description: 'Exact skill id from the skill index.' },
+          resource: { type: 'string', minLength: 1, maxLength: 240, description: 'Listed relative resource path. Omit to load the main skill first.' },
         },
         required: ['skillId'],
         additionalProperties: false,
@@ -907,7 +918,7 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       seen.add(id);
       const question = RequireString(record?.question, 'question.question', 500);
       if (!Array.isArray(record?.options) || record.options.length < 1 || record.options.length > 4) throw new Error('Each question requires one to four options.');
-      const options = [...new Set(record.options.map((option) => RequireString(option, 'question.option', 200)).filter((option) => option !== '其他'))].slice(0, 3);
+      const options = [...new Set(record.options.map((option) => RequireString(option, 'question.option', 200)).filter((option) => option !== '其他' && option !== 'Other'))].slice(0, 3);
       return { id, question, options: [...options, '其他'] };
     });
     context.pendingQuestions.set(context.sessionId, questions);
@@ -1549,12 +1560,25 @@ export function CreateToolsModule(ports: AgentDefaultPorts): ToolsModule {
       }
       let args: Record<string, unknown>;
       try { args = JSON.parse(call.function.arguments || '{}'); } catch { return CreateToolResult(call.id, { ok: false, code: 'INVALID_JSON', message: 'Tool arguments are invalid JSON. Please correct the call once.' }); }
+      // 旧快照会显式提交 Other；只移除宿主保留选项，不能截断真实业务选项。
+      if (toolName === 'AskUserQuestion' && Array.isArray(args?.questions)) args = {
+        ...args,
+        questions: args.questions.map((question: unknown) => {
+          if (!question || typeof question !== 'object' || !('options' in question) || !Array.isArray(question.options)) return question;
+          const options = question.options.filter((option: unknown) => option !== '其他' && option !== 'Other');
+          return options.length > 0 ? { ...question, options } : question;
+        }),
+      };
+      // 旧会话可能仍持有退役 Schema；沿用明确的失效回执，不能恢复旧候选写入。
+      if (toolName === 'SaveJob' && typeof args?.collectionId === 'string') return SaveJob(context, call.id, args);
       const validator = EnsureToolValidators().get(toolName);
       if (validator && !validator(args)) {
         const schema = GetToolMeta(toolName)?.definition?.function?.parameters;
         const fixed = FixArguments(args, schema ?? {});
         if (JSON.stringify(fixed) !== JSON.stringify(args) && validator(fixed)) args = fixed;
-        else return CreateToolResult(call.id, { ok: false, code: 'INVALID_TOOL_ARGUMENTS', message: 'Tool arguments do not match the schema. Please correct the call once.' });
+        else return CreateToolResult(call.id, { ok: false, code: 'INVALID_TOOL_ARGUMENTS', message: toolName === 'UpdateProfile'
+          ? `Each profile must contain id, category, title and content. category must be one of: ${ProfileCategoryValues.join(', ')}. Include every profile to keep, with unique ids.`
+          : 'Tool arguments do not match the schema. Please correct the call once.' });
       }
       if (toolName === 'BrowserRunScript') {
         const key = `${context.sessionId}:${call.id}`;

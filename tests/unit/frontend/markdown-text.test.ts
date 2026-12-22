@@ -25,3 +25,24 @@ describe('MarkdownText 表格渲染', () => {
     expect(html).toContain('<pre');
   });
 });
+
+describe('MarkdownText 行内引语', () => {
+  it('保留引号文本，标记引语并保留其中的 Markdown 格式', () => {
+    const html = renderToStaticMarkup(createElement(MarkdownText, {
+      content: '请看‘**岗位要求**’和**‘项目经历’**。',
+    }));
+
+    expect(html).toContain('‘<span class="markdown-inline-quote"><strong>岗位要求</strong></span>’');
+    expect(html).toContain('<strong>‘<span class="markdown-inline-quote">项目经历</span>’</strong>');
+  });
+
+  it('保留代码中的引号、空引号和未闭合引号', () => {
+    const html = renderToStaticMarkup(createElement(MarkdownText, {
+      content: '`‘代码’`，以及空引号‘’和未闭合的‘引语。',
+    }));
+
+    expect(html).toContain('<code>‘代码’</code>');
+    expect(html).toContain('空引号‘’和未闭合的‘引语。');
+    expect(html).not.toContain('markdown-inline-quote');
+  });
+});
