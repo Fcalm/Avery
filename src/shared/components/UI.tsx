@@ -1,6 +1,7 @@
 import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
+import { SearchInput } from './SearchInput';
 import { SelectMenu } from './SelectMenu';
 import { GetNextEnabledOption } from './selectMenuLayout';
 
@@ -40,9 +41,10 @@ function useDialogKeyboard(open: boolean, onClose: () => void, containerRef: Ref
     if (!open) return;
     previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const container = containerRef.current;
-    const focusable = () => Array.from(container?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []);
+    const focusable = () => Array.from(container?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
+      .filter((item) => !item.closest('[inert]') && item.getClientRects().length > 0);
     const first = focusable()[0];
-    first?.focus();
+    (first ?? container)?.focus();
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || (event.key !== 'Escape' && event.key !== 'Tab')) return;
       // 设置弹窗还能打开模型编辑、离开确认等子弹窗；只有最上层处理关闭和焦点循环。
@@ -58,7 +60,7 @@ function useDialogKeyboard(open: boolean, onClose: () => void, containerRef: Ref
       const items = focusable();
       const first = items[0];
       const last = items.at(-1);
-      if (!first || !last) return;
+      if (!first || !last) { event.preventDefault(); container?.focus(); return; }
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }
@@ -107,7 +109,7 @@ function Drawer({ open, title, children, onClose }: { open: boolean; title: stri
  */
 type ModalVariant = 'confirm' | 'dialog' | 'settings';
 
-function Modal({ open, title, children, onClose, footer, variant = 'confirm', size = 'md' }: {
+function Modal({ open, title, children, onClose, footer, variant = 'confirm', size = 'md', className = '', dialogRef, closeDisabled = false }: {
   open: boolean;
   title: string;
   children: ReactNode;
@@ -115,20 +117,27 @@ function Modal({ open, title, children, onClose, footer, variant = 'confirm', si
   footer?: ReactNode;
   variant?: ModalVariant;
   size?: 'sm' | 'md';
+  className?: string;
+  dialogRef?: RefObject<HTMLElement | null>;
+  closeDisabled?: boolean;
 }) {
   const titleId = useId();
-  const modalRef = useRef<HTMLElement>(null);
-  useDialogKeyboard(open, onClose, modalRef);
+  const internalRef = useRef<HTMLElement>(null);
+  const modalRef = dialogRef ?? internalRef;
+  useDialogKeyboard(open, () => { if (!closeDisabled) onClose(); }, modalRef);
   if (!open) return null;
   const isConfirm = variant === 'confirm';
   const isSettings = variant === 'settings';
   return createPortal(<div className={`modal-layer${isSettings ? ' settings-dialog-layer' : ''}`} role="presentation">
-    <button className="scrim" aria-label="关闭弹窗" onClick={onClose} />
-    <section ref={modalRef} className={isConfirm ? 'modal modal-confirm' : `modal modal-dialog ${isSettings ? 'settings-dialog' : `is-${size}`}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
-      <div className={isConfirm ? 'cf-head' : isSettings ? 'settings-dialog-head' : 'md-head'}>
+    <button className="scrim" aria-label="关闭弹窗" disabled={closeDisabled} onClick={onClose} />
+    <section ref={modalRef} className={`${isConfirm ? 'modal modal-confirm' : `modal modal-dialog ${isSettings ? 'settings-dialog' : `is-${size}`}`} ${className}`.trim()} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+      {isSettings ? <>
+        <span className="visually-hidden" id={titleId}>{title}</span>
+        <button type="button" className="icon-btn settings-dialog-close" aria-label="关闭设置" title="关闭设置" disabled={closeDisabled} onClick={onClose}><Icon name="close" size={17} /></button>
+      </> : <div className={isConfirm ? 'cf-head' : 'md-head'}>
         <span className={isConfirm ? 'cf-title' : 'md-title'} id={titleId}>{title}</span>
-        <button type="button" className={isConfirm ? 'icon-btn sm' : 'icon-btn md-x'} aria-label="关闭" title="关闭" onClick={onClose}><Icon name="close" size={isConfirm ? 14 : 17} /></button>
-      </div>
+        <button type="button" className={isConfirm ? 'icon-btn sm' : 'icon-btn md-x'} aria-label="关闭" title="关闭" disabled={closeDisabled} onClick={onClose}><Icon name="close" size={isConfirm ? 14 : 17} /></button>
+      </div>}
       {/* 设置面板使用独立内容层，避免通用表单样式改变既有设置控件的尺寸。 */}
       {isConfirm ? <p className="cf-text">{children}</p> : <div className={isSettings ? 'settings-dialog-body' : 'md-body'}>{children}</div>}
       {footer && <div className={isConfirm ? 'cf-foot' : 'md-foot'}>{footer}</div>}
@@ -168,7 +177,7 @@ interface SelectProps {
   value: string; options: SelectOption[]; onChange: (value: string) => void; ariaLabel: string;
   disabled?: boolean; className?: string; dropUp?: boolean; id?: string;
   ariaInvalid?: boolean; ariaRequired?: boolean; ariaDescribedBy?: string;
-  searchable?: boolean; searchPlaceholder?: string;
+  searchable?: boolean; searchPlaceholder?: string; compactIcon?: IconName;
 }
 
 /** 搜索只是查找选项，只有明确选择后才改变绑定值；关闭菜单时恢复已选名称。 */
@@ -224,7 +233,7 @@ function SearchableSelect({ value, options, onChange, ariaLabel, disabled = fals
 
   return <div className={`custom-select ${className}`} ref={rootRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setOpen(false); setQuery(''); } }}>
     <div className="custom-select-trigger custom-select-search-field" onClick={() => { if (disabled) return; inputRef.current?.focus(); if (!open) OpenMenu(); }}>
-      <input ref={inputRef} id={id} type="text" role="combobox" autoComplete="off" spellCheck={false} aria-label={ariaLabel} aria-autocomplete="list" aria-controls={listboxId} aria-expanded={open} aria-haspopup="listbox" aria-activedescendant={open && currentIndex >= 0 ? `${listboxId}-${currentIndex}` : undefined} aria-invalid={ariaInvalid} aria-required={ariaRequired} aria-describedby={ariaDescribedBy} disabled={disabled} value={open ? query : selectedLabel} placeholder={open && selectedLabel ? selectedLabel : searchPlaceholder} onFocus={() => { if (!open) OpenMenu(); }} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setOpen(true); }} onKeyDown={HandleKeyDown} />
+      <SearchInput inputRef={inputRef} id={id} type="text" role="combobox" autoComplete="off" spellCheck={false} aria-label={ariaLabel} aria-autocomplete="list" aria-controls={listboxId} aria-expanded={open} aria-haspopup="listbox" aria-activedescendant={open && currentIndex >= 0 ? `${listboxId}-${currentIndex}` : undefined} aria-invalid={ariaInvalid} aria-required={ariaRequired} aria-describedby={ariaDescribedBy} disabled={disabled} clearable={open} value={open ? query : selectedLabel} placeholder={open && selectedLabel ? selectedLabel : searchPlaceholder} onFocus={() => { if (!open) OpenMenu(); }} onValueChange={(nextQuery) => { setQuery(nextQuery); setActiveIndex(0); setOpen(true); }} onKeyDown={HandleKeyDown} />
       <Icon name="chevron-down" size={16} />
     </div>
     {open && !disabled && <SelectMenu rootRef={rootRef} menuRef={menuRef} id={listboxId} ariaLabel={ariaLabel} preferUp={dropUp} onDismiss={() => setOpen(false)}>
@@ -241,7 +250,7 @@ function Select(props: SelectProps) {
 /**
  * 原生 select 的展开层由操作系统绘制，无法稳定使用应用的选中背景和圆角；统一由此组件承载菜单层。
  */
-function PlainSelect({ value, options, onChange, ariaLabel, disabled = false, className = '', dropUp = false, id, ariaInvalid, ariaRequired, ariaDescribedBy }: SelectProps) {
+function PlainSelect({ value, options, onChange, ariaLabel, disabled = false, className = '', dropUp = false, id, ariaInvalid, ariaRequired, ariaDescribedBy, compactIcon }: SelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
@@ -293,7 +302,9 @@ function PlainSelect({ value, options, onChange, ariaLabel, disabled = false, cl
   }
 
   return <div className={`custom-select ${className}`} ref={rootRef} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
-    <button id={id} className="custom-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-invalid={ariaInvalid} aria-required={ariaRequired} aria-describedby={ariaDescribedBy} aria-controls={listboxId} aria-expanded={open} aria-haspopup="listbox" disabled={disabled} onClick={() => setOpen((current) => !current)} onKeyDown={HandleTriggerKeyDown}><span>{selected?.label ?? ''}</span><Icon name="chevron-down" size={16} /></button>
+    <button id={id} className="custom-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-invalid={ariaInvalid} aria-required={ariaRequired} aria-describedby={ariaDescribedBy} aria-controls={listboxId} aria-expanded={open} aria-haspopup="listbox" title={compactIcon ? ariaLabel : undefined} disabled={disabled} onClick={() => setOpen((current) => !current)} onKeyDown={HandleTriggerKeyDown}>
+      {compactIcon ? <Icon name={compactIcon} size={19} /> : <><span>{selected?.label ?? ''}</span><Icon name="chevron-down" size={16} /></>}
+    </button>
     {open && !disabled && <SelectMenu rootRef={rootRef} id={listboxId} ariaLabel={ariaLabel} preferUp={dropUp} onDismiss={() => setOpen(false)}>{options.map((option, index) => <button key={option.value} className={`custom-select-option ${option.value === value ? 'is-selected' : ''}`} type="button" role="option" disabled={option.disabled} aria-disabled={option.disabled} aria-selected={option.value === value} title={option.label} onClick={() => { if (option.disabled) return; onChange(option.value); setOpen(false); rootRef.current?.querySelector<HTMLButtonElement>('.custom-select-trigger')?.focus({ preventScroll: true }); }} onKeyDown={(event) => HandleOptionKeyDown(event, index)}><span className="mt">{option.label}</span><Icon name="check" className="tick" size={14} /></button>)}</SelectMenu>}
   </div>;
 }

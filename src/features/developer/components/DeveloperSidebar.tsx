@@ -2,6 +2,7 @@ import { useMemo, useRef, type RefObject } from 'react';
 import { useDeveloperConsole, type DeveloperView } from './DeveloperConsoleContext';
 import { BucketDotClass, BucketOf, RunBuckets, RunStatusText } from './evaluationDisplay';
 import { Icon, type IconName } from '../../../shared/components/Icon';
+import { SearchInput } from '../../../shared/components/SearchInput';
 
 /** 开发者侧栏的次级视图导航；"评估"项的数字与原型一致展示评测总数。 */
 const DeveloperNavItems: Array<{ key: DeveloperView; label: string; icon: IconName; count?: boolean }> = [
@@ -57,7 +58,7 @@ function DeveloperSidebar({ navRef, indicatorRef }: { navRef: RefObject<HTMLElem
     <div className="sb-search-row">
       <div className="nav-item sb-history-search" role="search" aria-label="搜索评测记录">
         <button className="sb-history-search-icon" type="button" aria-label="搜索评测记录" title="搜索评测记录" onClick={() => searchInputRef.current?.focus()}><Icon name="search" size={17} /></button>
-        <input ref={searchInputRef} type="search" value={search} placeholder="搜索评测记录" aria-label="搜索评测记录" autoComplete="off" onChange={(event) => SetSearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') SetSearch(''); }} />
+        <SearchInput inputRef={searchInputRef} value={search} placeholder="搜索评测记录" aria-label="搜索评测记录" autoComplete="off" onValueChange={SetSearch} onKeyDown={(event) => { if (event.key === 'Escape') SetSearch(''); }} />
       </div>
     </div>
 

@@ -194,15 +194,23 @@ export function OnboardingPage({ review = false, onComplete, onClose }: Props) {
         <div className="tour-sidebar-foot"><Icon name="shield-check" size={16} /><span>按自己的节奏开始<br />教程随时可以再次查看</span></div>
       </aside>
       <main className="tour-main">
-        <div className="tour-topline"><span>{step < 2 ? `基础设置 ${step + 1} / 2` : step < 8 ? `使用教程 ${step - 1} / 6` : '准备开始'}</span><span className="tour-top-actions">{review ? <Button variant="quiet" disabled={busy} onClick={onClose}>退出教程</Button> : step >= 2 && step <= 7 && <Button variant="quiet" disabled={busy} onClick={() => void MoveTo(8)}>跳过教程<Icon name="arrow-right" size={14} /></Button>}<span className="tour-page-count">{String(step + 1).padStart(2, '0')} / 09</span></span></div>
+        <div className="tour-topline">
+          <div className="tour-section-label">
+            <Icon name={StepIcons[step]} size={17} />
+            {OnboardingSteps[step]}
+            <span className="tour-page-count">{String(step + 1).padStart(2, '0')} / 09</span>
+          </div>
+          {review ? <Button variant="quiet" disabled={busy} onClick={onClose}>退出教程</Button>
+            : step >= 2 && step <= 7 && <Button variant="quiet" disabled={busy} onClick={() => void MoveTo(8)}>跳过教程<Icon name="arrow-right" size={14} /></Button>}
+        </div>
         <div className="tour-progress" role="progressbar" aria-label="引导进度" aria-valuemin={1} aria-valuemax={9} aria-valuenow={step + 1}><span style={{ width: `${(step + 1) / 9 * 100}%` }} /></div>
         <div className="tour-scroll" ref={bodyRef} inert={busy}>
-          <div className="tour-heading"><span className="tour-section-label"><Icon name={StepIcons[step]} size={16} />{OnboardingSteps[step]}</span><h1 ref={headingRef} tabIndex={-1}>{step === 0 ? '从你的经历，走向下一份机会' : step === 1 ? '先让 Avery 连接你的模型' : step === 8 ? '从第一段经历开始' : tutorial?.title}</h1><p>{step === 0 ? '把经历整理成档案，让 Avery 帮你准备简历、整理岗位、协助填写申请，并跟进每一次投递。' : step === 1 ? '选择模型服务，填写自己的 API Key，再测试连接。连接模型后，Avery 才能理解你的目标并协助处理任务。' : step === 8 ? '不必一次填完所有资料。先存下一段真实经历，再和 Avery 一起准备下一次申请。' : tutorial?.description}</p></div>
+          <div className="tour-heading"><h1 ref={headingRef} tabIndex={-1}>{step === 0 ? '从你的经历，走向下一份机会' : step === 1 ? '先让 Avery 连接你的模型' : step === 8 ? '从第一段经历开始' : tutorial?.title}</h1><p>{step === 0 ? '把经历整理成档案，让 Avery 帮你准备简历、整理岗位、协助填写申请，并跟进每一次投递。' : step === 1 ? '选择模型服务，填写自己的 API Key，再测试连接。连接模型后，Avery 才能理解你的目标并协助处理任务。' : step === 8 ? '不必一次填完所有资料。先存下一段真实经历，再和 Avery 一起准备下一次申请。' : tutorial?.description}</p></div>
 
           {step === 0 && <div className="tour-welcome-grid"><form id="tour-welcome-form" className="tour-form" onSubmit={(event) => { event.preventDefault(); ContinueWelcome(); }}>
             <FormField label="怎么称呼你？" hint="只用于应用内显示。"><input id="tour-nickname" autoComplete="nickname" maxLength={40} value={draft.nickname ?? ''} placeholder="输入昵称" aria-invalid={Boolean(formError)} aria-describedby={formError ? 'tour-form-error' : undefined} onChange={(event) => UpdateDraft({ nickname: event.target.value })} /></FormField>
             <details className="tour-details"><summary>补充求职偏好（可选）</summary>{hasPreference ? <p>你已保存求职意向。可以在「档案」中继续调整，已有内容会保留。</p> : <PreferenceFields draft={draft} onChange={(patch) => UpdateDraft({ ...patch, preferencesEdited: true })} />}</details>
-          </form><div className="tour-welcome-note"><h2>先认识你的工作区</h2><ul><li>整理一次经历，为不同岗位准备材料。</li><li>说清求职目标，一起完善简历。</li><li>保存岗位与投递记录，把下一步留在眼前。</li></ul><button type="button" className="tour-navigation-preview" onClick={() => setPreview({ file: '01-navigation', alt: '左侧导航中的对话、岗位、简历、投递记录和档案' })}><img src="./assets/onboarding/01-navigation.webp" alt="应用的五个主要功能入口，点击查看大图" /></button><small>示例界面 · 从左侧进入各项功能</small></div></div>}
+          </form><div className="tour-welcome-note flat-accent" data-accent="green"><h2>先认识你的工作区</h2><ul><li>整理一次经历，为不同岗位准备材料。</li><li>说清求职目标，一起完善简历。</li><li>保存岗位与投递记录，把下一步留在眼前。</li></ul><button type="button" className="tour-navigation-preview" onClick={() => setPreview({ file: '01-navigation', alt: '左侧导航中的对话、岗位、简历、投递记录和档案' })}><img src="./assets/onboarding/01-navigation.webp" alt="应用的五个主要功能入口，点击查看大图" /></button><small>示例界面 · 从左侧进入各项功能</small></div></div>}
 
           {step === 1 && <ModelSetupForm draft={draft} apiKey={apiKey} onKeyChange={(value) => { setApiKey(value); setFormError(null); }} onChange={UpdateDraft} busy={busy} loading={statusLoading} formSaved={formSaved} testing={operation === 'test'} statusError={statusError} formError={formError} onRetryStatus={() => setStatusVersion((current) => current + 1)} onTest={() => formSaved ? void MoveTo(2) : void TestConnection()} onPreview={setPreview} />}
 

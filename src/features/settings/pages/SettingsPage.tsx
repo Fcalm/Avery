@@ -3,31 +3,31 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useUiStore } from '../../../app/UiStore';
 import { useSettingsStore } from '../../../features/settings/api/settingsQueries';
 import { CheckAppUpdates } from '../../updates/appUpdates';
-import { ClearAgentObservability, ConfigureAgent, GetAgentModuleConfiguration, GetAgentStatus, GetBrowserRuntimeStatus, GetCronBrowserAccess, GetProviderCatalog, GetProviderModels, GetModelConfiguration, SaveModelConfiguration, IsDesktopAgentAvailable, ResetAgentModules, RevokeCronBrowserAccess, SelectAgentModuleDirectory, SetAgentTraceRetention, TestAgentConnection } from '../../../features/assistant/api/agentQueries';
+import { ClearAgentObservability, ConfigureAgent, GetAgentModuleConfiguration, GetAgentStatus, GetBrowserRuntimeStatus, GetProviderCatalog, GetProviderModels, GetModelConfiguration, SaveModelConfiguration, IsDesktopAgentAvailable, ResetAgentModules, SelectAgentModuleDirectory, SetAgentTraceRetention, TestAgentConnection } from '../../../features/assistant/api/agentQueries';
 import { ApplyModelRuntime, CreateCatalogModel, DefaultContextWindow, DefaultMaxOutput, FindCatalogModel, FindCatalogProvider, FormatContextWindow, IsSyncedModelsTrusted, IsValidContextWindow, IsValidMaxOutput, LegacyModelOverrides, LoadModelCatalog, MergeBackendProviders, MergeModelConfigurations, MergeProviderModels, ModelApiFormats, SanitizeModelCatalog, SaveModelCatalog, type ModelApiFormat, type ModelCatalog, type ModelCatalogModel, type ModelCatalogProvider, type ModelCatalogProviderId } from '../api/modelCatalog';
 import type { ModelCapabilityOverrides, ModelCapabilityValues, ResolvedModelConfiguration } from '@avery/agent-sdk';
 import { MigrateWorkspace } from '../../../features/workspace/api/workspaceActions';
 import { WORKSPACE_QUERY_KEY } from '../../../features/workspace/api/workspaceData';
 import { Button, DialogButton, Modal, Select } from '../../../shared/components/UI';
-import { Icon } from '../../../shared/components/Icon';
+import { Icon, type IconName } from '../../../shared/components/Icon';
+import { SearchInput } from '../../../shared/components/SearchInput';
 import { platformClient, Unwrap } from '../../../shared/platform/platformClient';
 import type { SettingsDraft } from '../../../types/domain';
-import type { AgentBrowserRuntimeStatus, AgentModuleConfiguration, BrowserExtensionSetup, CronBrowserAccessStatus } from '@avery/contracts';
+import type { AgentBrowserRuntimeStatus, AgentModuleConfiguration, BrowserExtensionSetup } from '@avery/contracts';
 import { ArchivedConversationsPage } from './ArchivedConversationsPage';
 import { GoalModelTiersPanel } from '../components/GoalModelTiersPanel';
 
 export type SettingTab = 'general' | 'persona' | 'api' | 'browser' | 'archive' | 'developer';
-export const SettingsTabs: Array<{ id: SettingTab; label: string }> = [
-  { id: 'general', label: '常规' },
-  { id: 'persona', label: '个性化' },
-  { id: 'api', label: '模型配置' },
-  { id: 'browser', label: '浏览器控制' },
-  { id: 'archive', label: '管理归档对话' },
-  { id: 'developer', label: '开发者模式' },
+export const SettingsTabs: Array<{ id: SettingTab; label: string; icon: IconName; keywords: string }> = [
+  { id: 'general', label: '常规', icon: 'settings', keywords: '语言 启动 首页 工作空间 存放路径 迁移 通知 提示音 更新 版本 开机 托盘' },
+  { id: 'persona', label: '个性化', icon: 'account', keywords: '头像 昵称 自定义上下文 语气 说话方式 外观 字号 字体' },
+  { id: 'api', label: '模型配置', icon: 'sliders', keywords: '供应商 DeepSeek Z.AI GLM MiMo Base URL API Key 密钥 模型列表 思考 视觉 上下文窗口 Token 模型档次 次级模型 高级模型' },
+  { id: 'browser', label: '浏览器控制', icon: 'browser', keywords: 'Chrome Edge ego lite 扩展 一键接入 连接状态 标签页' },
+  { id: 'archive', label: '管理归档对话', icon: 'archive', keywords: '已归档对话 归档管理 清理 恢复 删除 保留时间' },
+  { id: 'developer', label: '开发者模式', icon: 'developer-mode', keywords: '开发者工具 日志 Trace 轨迹 上下文用量 自动压缩 本地模块' },
 ];
 /** 浏览器显示名与后端引擎枚举一致，三者共用扩展接入流程。 */
 const BrowserEngineLabels = { chrome: 'Google Chrome', edge: 'Microsoft Edge', ego: 'ego lite' } as const;
-const BrowserGrantPurposeLabels = { job_search: '岗位搜索', job_application: '企业投递', boss_contact: 'BOSS 沟通' } as const;
 /** 模型配置侧栏的分组：推荐 = 官方供应商，自定义供应商可删除并改用自定义端点。 */
 const ProviderGroups = ['推荐', '自定义供应商'];
 /** 模型标记：与原型一致，推荐供应商用字母，自定义供应商用加号。 */
@@ -118,6 +118,7 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
   const { ShowNotice } = useUiStore();
   const queryClient = useQueryClient();
   const { settings, setSettings, saveSettingsNow } = useSettingsStore();
+  const [searchQuery, setSearchQuery] = useState('');
   const [draft, setDraft] = useState<SettingsDraft>(() => NormalizeProviderSettings(settings));
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -130,8 +131,6 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
   const [browserRuntimeBusy, setBrowserRuntimeBusy] = useState(false);
   const [browserSetup, setBrowserSetup] = useState<BrowserExtensionSetup | null>(null);
   const [browserSetupBusy, setBrowserSetupBusy] = useState(false);
-  const [cronBrowserAccess, setCronBrowserAccess] = useState<CronBrowserAccessStatus | null>(null);
-  const [cronBrowserTaskId, setCronBrowserTaskId] = useState('');
   const browserRuntimeRequest = useRef(0);
   // 开发者页的数值输入草稿：失焦或回车才提交，避免逐键把 1、15 这类过渡值发给后端。
   const [traceDraft, setTraceDraft] = useState(() => String(settings.traceRetention));
@@ -318,7 +317,7 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
     if (tab === 'developer' && IsDesktopAgentAvailable()) void RefreshModuleConfiguration();
   }, [tab]);
   useEffect(() => {
-    if (tab === 'browser') { void RefreshBrowserRuntime(); void RefreshCronBrowserAccess(); }
+    if (tab === 'browser') void RefreshBrowserRuntime();
   }, [tab]);
   useEffect(() => {
     if (tab !== 'browser' || !browserSetup || browserSetup.engine !== settings.browserEngine) return;
@@ -506,16 +505,6 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
       if (request === browserRuntimeRequest.current) setBrowserRuntimeBusy(false);
     }
   }
-  async function RefreshCronBrowserAccess() {
-    if (!IsDesktopAgentAvailable()) return;
-    try {
-      const status = await GetCronBrowserAccess();
-      setCronBrowserAccess(status);
-      setCronBrowserTaskId((current) => status.tasks.some((task) => task.id === current)
-        ? current
-        : status.tasks.find((task) => task.browserAuthorized)?.id ?? status.tasks[0]?.id ?? '');
-    } catch { setCronBrowserAccess(null); }
-  }
   async function StartBrowserSetup() {
     const engine = settings.browserEngine;
     if (browserSetupBusy || (engine !== 'chrome' && engine !== 'edge' && engine !== 'ego')) return;
@@ -545,16 +534,6 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
       await Unwrap(platformClient.desktop.WriteClipboardText(browserSetup.extensionDirectory));
       ShowNotice('扩展目录已复制', 'success');
     } catch (error) { ShowNotice(error instanceof Error ? error.message : '复制扩展目录失败', 'error'); }
-  }
-  async function RevokeCronBrowserAccessHandler() {
-    if (!cronBrowserTaskId) return;
-    setBrowserRuntimeBusy(true);
-    try {
-      await RevokeCronBrowserAccess(cronBrowserTaskId);
-      await RefreshCronBrowserAccess();
-      ShowNotice('已撤销定时浏览器授权', 'success');
-    } catch (error) { ShowNotice(error instanceof Error ? error.message : '撤销授权失败', 'error'); }
-    finally { setBrowserRuntimeBusy(false); }
   }
   /** 失焦提交 Trace 保留数量：合法才写后端与设置；非法恢复原值并明确提示，不静默吞掉。 */
   async function CommitTraceRetention() {
@@ -756,78 +735,80 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
       <div className="set-card">
         <aside className="set-side" aria-label="模型供应商">{sideItems}</aside>
         <div className="set-pane">
-          <div className="set-d-head">
-            <span className="set-name">{provider.name}</span>
-            <span className={`pill ${provider.enabled ? 'on' : 'off'}`}>{provider.enabled ? '已启用' : '未启用'}</span>
-            <button className="pill-btn" type="button" onClick={() => ToggleProviderEnabled(provider)}>{provider.enabled ? '禁用' : '启用'}</button>
-            <div className="set-d-acts">
-              {provider.custom && <button className="icon-btn set-del" type="button" aria-label="删除供应商" title="删除供应商" onClick={() => setProviderDeleteTarget(provider)}><Icon name="delete" size={16} /></button>}
-              <button className="ghost-btn" type="button" onClick={() => void TestApiConnection()}><Icon name="gauge" size={14} />测试连接</button>
-              <button className="btn-accent" type="button" onClick={() => void SaveSettings()}><Icon name="check-circle" size={14} />保存配置</button>
+          <section className="provider-config">
+            <div className="set-d-head">
+              <span className="set-name">{provider.name}</span>
+              <span className={`pill ${provider.enabled ? 'on' : 'off'}`}>{provider.enabled ? '已启用' : '未启用'}</span>
+              <button className="pill-btn" type="button" onClick={() => ToggleProviderEnabled(provider)}>{provider.enabled ? '禁用' : '启用'}</button>
+              <div className="set-d-acts">
+                {provider.custom && <button className="icon-btn set-del" type="button" aria-label="删除供应商" title="删除供应商" onClick={() => setProviderDeleteTarget(provider)}><Icon name="delete" size={16} /></button>}
+                <button className="ghost-btn" type="button" onClick={() => void TestApiConnection()}><Icon name="gauge" size={14} />测试连接</button>
+                <button className="btn-accent" type="button" onClick={() => void SaveSettings()}><Icon name="check-circle" size={14} />保存配置</button>
+              </div>
             </div>
-          </div>
-          <div className="set-fields">
-            <label className="set-field">
-              <span className="lb">Base URL</span>
-              <input className="set-inp" value={draft.baseUrl} readOnly={!provider.custom} spellCheck={false} placeholder="https://api.example.com/v1" onChange={(event) => UpdateDraft({ baseUrl: event.target.value })} />
-            </label>
-            <div className="set-field">
-              <span className="lb">API 格式</span>
-              {/* 推荐供应商固定使用 Chat Completions：选择器保留展示但不可操作。 */}
-              {provider.custom ? <div className="menu-wrap" ref={apiFormatRef} onKeyDown={(event) => { if (event.key === 'Escape' && apiFormatOpen) { event.preventDefault(); event.stopPropagation(); setApiFormatOpen(false); } }}>
-                <button className="sel-btn menu-trigger" type="button" aria-expanded={apiFormatOpen} aria-haspopup="true" onClick={() => setApiFormatOpen((current) => !current)}>
+            <div className="set-fields">
+              <label className="set-field">
+                <span className="lb">Base URL</span>
+                <input className="set-inp" value={draft.baseUrl} readOnly={!provider.custom} spellCheck={false} placeholder="https://api.example.com/v1" onChange={(event) => UpdateDraft({ baseUrl: event.target.value })} />
+              </label>
+              <div className="set-field">
+                <span className="lb">API 格式</span>
+                {/* 推荐供应商固定使用 Chat Completions：选择器保留展示但不可操作。 */}
+                {provider.custom ? <div className="menu-wrap" ref={apiFormatRef} onKeyDown={(event) => { if (event.key === 'Escape' && apiFormatOpen) { event.preventDefault(); event.stopPropagation(); setApiFormatOpen(false); } }}>
+                  <button className="sel-btn menu-trigger" type="button" aria-expanded={apiFormatOpen} aria-haspopup="true" onClick={() => setApiFormatOpen((current) => !current)}>
+                    <span className="v">{apiFormatLabel}</span>
+                    <Icon name="chevron-down" className="chev" size={11} />
+                  </button>
+                  {apiFormatOpen && <div className="menu drop" role="menu" aria-label="API 格式">
+                    {ModelApiFormats.map((format) => <button key={format.key} className={`menu-item${format.key === provider.apiFormat ? ' sel' : ''}`} type="button" role="menuitemradio" aria-checked={format.key === provider.apiFormat} onClick={() => SetApiFormat(format.key)}>
+                      <span><span className="mt">{format.label}</span><span className="md">{format.note}</span></span>
+                      <Icon name="check" size={14} className="tick" />
+                    </button>)}
+                  </div>}
+                </div> : <button className="sel-btn" type="button" disabled aria-disabled="true" title="推荐供应商不可修改接口格式">
                   <span className="v">{apiFormatLabel}</span>
                   <Icon name="chevron-down" className="chev" size={11} />
-                </button>
-                {apiFormatOpen && <div className="menu drop" role="menu" aria-label="API 格式">
-                  {ModelApiFormats.map((format) => <button key={format.key} className={`menu-item${format.key === provider.apiFormat ? ' sel' : ''}`} type="button" role="menuitemradio" aria-checked={format.key === provider.apiFormat} onClick={() => SetApiFormat(format.key)}>
-                    <span><span className="mt">{format.label}</span><span className="md">{format.note}</span></span>
-                    <Icon name="check" size={14} className="tick" />
-                  </button>)}
-                </div>}
-              </div> : <button className="sel-btn" type="button" disabled aria-disabled="true" title="推荐供应商不可修改接口格式">
-                <span className="v">{apiFormatLabel}</span>
-                <Icon name="chevron-down" className="chev" size={11} />
-              </button>}
-            </div>
-            <label className="set-field">
-              <span className="lb">API Key</span>
-              <span className="inp-wrap">
-                <input className="set-inp" type={apiKeyShown ? 'text' : 'password'} value={draft.apiKey} autoComplete="off" spellCheck={false} placeholder={providerConfigured ? '已安全保存，输入新密钥可覆盖' : '粘贴供应商给你的 Key'} onChange={(event) => UpdateDraft({ apiKey: event.target.value })} />
-                <button className="inp-eye" type="button" aria-label={apiKeyShown ? '隐藏 API Key' : '显示 API Key'} title={apiKeyShown ? '隐藏' : '显示'} onClick={() => setApiKeyShown((current) => !current)}><Icon name={apiKeyShown ? 'eye-slash' : 'eye'} size={16} /></button>
-              </span>
-            </label>
-            <div className="set-field">
-              <span className="lb-row">
-                <span className="lb">模型列表</span>
-                <button className={`icon-btn sm lb-get${refreshingModels ? ' is-spinning' : ''}`} type="button" aria-label="获取模型列表" title={canSyncModels ? '获取模型列表' : '仅 DeepSeek / MiMo 可同步'} disabled={!canSyncModels || refreshingModels} onClick={() => void RefreshProviderModels(provider.id)}><Icon name="recovery" size={14} /></button>
-              </span>
-              <div className="set-models">
-                {provider.models.length ? provider.models.map((model, index) => {
-                  const isActive = model.id === draft.model;
-                  return <div className="mrow" key={model.id}>
-                    <span className="mrow-name">{model.id}</span>
-                    <span className="mrow-chips">
-                      {model.inputImage && <span className="jtag">视觉</span>}
-                      <span className="jtag">{FormatContextWindow(model.contextWindow)}</span>
-                    </span>
-                    <span className="mrow-acts">
-                      <button className={`icon-btn sm${isActive ? ' def' : ''}`} type="button" aria-label="设为当前模型" aria-pressed={isActive} title="设为当前模型" onClick={() => UpdateDraft({ model: model.id })}><Icon name="lightning" size={14} weight={isActive ? 'fill' : 'regular'} /></button>
-                      <button className="icon-btn sm" type="button" aria-label="编辑模型配置" title="编辑模型配置" onClick={() => OpenModelDialog(index)}><Icon name="pencil-simple" size={14} /></button>
-                      <button className="icon-btn sm" type="button" aria-label="删除模型" title="删除模型" onClick={() => RemoveModel(provider, model)}><Icon name="delete" size={14} /></button>
-                    </span>
-                  </div>;
-                }) : <div className="mrow-empty">还没有模型。点下面的「添加模型」填上供应商文档里的模型名。</div>}
+                </button>}
               </div>
-              <button className="quiet-btn set-add" type="button" onClick={() => OpenModelDialog(-1)}><Icon name="plus" size={15} />添加模型</button>
+              <label className="set-field">
+                <span className="lb">API Key</span>
+                <span className="inp-wrap">
+                  <input className="set-inp" type={apiKeyShown ? 'text' : 'password'} value={draft.apiKey} autoComplete="off" spellCheck={false} placeholder={providerConfigured ? '已安全保存，输入新密钥可覆盖' : '粘贴供应商给你的 Key'} onChange={(event) => UpdateDraft({ apiKey: event.target.value })} />
+                  <button className="inp-eye" type="button" aria-label={apiKeyShown ? '隐藏 API Key' : '显示 API Key'} title={apiKeyShown ? '隐藏' : '显示'} onClick={() => setApiKeyShown((current) => !current)}><Icon name={apiKeyShown ? 'eye-slash' : 'eye'} size={16} /></button>
+                </span>
+              </label>
+              <div className="set-field">
+                <span className="lb-row">
+                  <span className="lb">模型列表</span>
+                  <button className={`icon-btn sm lb-get${refreshingModels ? ' is-spinning' : ''}`} type="button" aria-label="获取模型列表" title={canSyncModels ? '获取模型列表' : '仅 DeepSeek / MiMo 可同步'} disabled={!canSyncModels || refreshingModels} onClick={() => void RefreshProviderModels(provider.id)}><Icon name="recovery" size={14} /></button>
+                </span>
+                <div className="set-models">
+                  {provider.models.length ? provider.models.map((model, index) => {
+                    const isActive = model.id === draft.model;
+                    return <div className="mrow" key={model.id}>
+                      <span className="mrow-name">{model.id}</span>
+                      <span className="mrow-chips">
+                        {model.inputImage && <span className="jtag">视觉</span>}
+                        <span className="jtag">{FormatContextWindow(model.contextWindow)}</span>
+                      </span>
+                      <span className="mrow-acts">
+                        <button className={`icon-btn sm${isActive ? ' def' : ''}`} type="button" aria-label="设为当前模型" aria-pressed={isActive} title="设为当前模型" onClick={() => UpdateDraft({ model: model.id })}><Icon name="lightning" size={14} weight={isActive ? 'fill' : 'regular'} /></button>
+                        <button className="icon-btn sm" type="button" aria-label="编辑模型配置" title="编辑模型配置" onClick={() => OpenModelDialog(index)}><Icon name="pencil-simple" size={14} /></button>
+                        <button className="icon-btn sm" type="button" aria-label="删除模型" title="删除模型" onClick={() => RemoveModel(provider, model)}><Icon name="delete" size={14} /></button>
+                      </span>
+                    </div>;
+                  }) : <div className="mrow-empty">还没有模型。点下面的「添加模型」填上供应商文档里的模型名。</div>}
+                </div>
+                <button className="quiet-btn set-add" type="button" onClick={() => OpenModelDialog(-1)}><Icon name="plus" size={15} />添加模型</button>
+              </div>
             </div>
-            {IsDesktopAgentAvailable() && <GoalModelTiersPanel reload={providerReloading} models={catalog.providers.flatMap(item => {
+          </section>
+          {IsDesktopAgentAvailable() && <GoalModelTiersPanel reload={providerReloading} models={catalog.providers.flatMap(item => {
               const saved = providerConfigurations[item.id];
               return !saved || !item.enabled ? [] : item.models.map(model => ({
                 provider: item.id, model: model.id, baseUrl: saved.baseUrl,
               }));
             })} />}
-          </div>
         </div>
       </div>
 
@@ -918,6 +899,12 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
   }
 
   const current = SettingsTabs.find((item) => item.id === tab)!;
+  const searchTerms = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visibleTabs = SettingsTabs.filter(({ label, keywords }) => {
+    const searchableText = `${label} ${keywords}`.toLowerCase();
+    return searchTerms.every((term) => searchableText.includes(term));
+  });
+  const activeTabIndex = visibleTabs.findIndex((item) => item.id === tab);
   // 个性化页：上下文是否相对已保存值有改动；预览字号取当前档位的像素值。
   const contextDirty = contextDraft !== (settings.customContext ?? '');
   const replyFontSizePx = (ChatFontSizes.find((size) => size.key === (settings.chatFontSize ?? 'md')) ?? ChatFontSizes[1]).px;
@@ -930,92 +917,108 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
           <h1>{current.label}</h1>
           {tab === 'general' && <button className="quiet-btn gn-reset" type="button" onClick={() => void ResetGeneralDefaults()}><Icon name="recovery" size={14} />恢复默认</button>}
         </div>
-        {tab === 'general' ? <div className="gn-card">
-          <div className="gn-cap">通用</div>
-          <div className="gn-row">
-            <div className="gn-txt"><span className="gn-t">语言</span><span className="gn-d">当前提供简体中文，英文界面待支持。</span></div>
-            {/* 展示实际支持的中文，不自动覆盖磁盘中尚未生效的其他语言偏好。 */}
-            <div className="gn-ctl"><Select value="zh" onChange={() => ApplySettings({ language: 'zh' })} ariaLabel="语言" options={[{ value: 'zh', label: '简体中文' }, { value: 'en', label: 'English（待支持）', disabled: true }]} /></div>
-          </div>
-          <div className="gn-row">
-            <div className="gn-txt"><span className="gn-t">启动时打开</span><span className="gn-d">每次打开应用先停在哪里。</span></div>
-            <div className="gn-ctl"><Select value={settings.startPage ?? 'last'} onChange={(value) => ApplySettings({ startPage: value as 'last' | 'home' })} ariaLabel="启动时打开" options={[{ value: 'last', label: '恢复上次的对话' }, { value: 'home', label: '打开工作区首页' }]} /></div>
-          </div>
-          <div className="gn-cap">工作空间</div>
-          <div className="gn-row">
-            <div className="gn-txt">
-              <span className="gn-line"><span className="gn-t">内容存放路径</span>{workspacePath && <span className="gn-path" data-native-title="true" title={workspacePath}>{workspacePath}</span>}</span>
-              <span className="gn-d">对话记录、附件和导出的文件都放在这个目录下；更改会走工作空间迁移流程。</span>
+        {tab === 'general' ? <>
+          <section className="gn-card">
+            <h2 className="gn-cap">通用</h2>
+            <div className="gn-row">
+              <div className="gn-txt"><span className="gn-t">语言</span><span className="gn-d">当前提供简体中文，英文界面待支持。</span></div>
+              {/* 展示实际支持的中文，不自动覆盖磁盘中尚未生效的其他语言偏好。 */}
+              <div className="gn-ctl"><Select value="zh" onChange={() => ApplySettings({ language: 'zh' })} ariaLabel="语言" options={[{ value: 'zh', label: '简体中文' }, { value: 'en', label: 'English（待支持）', disabled: true }]} /></div>
             </div>
-            <div className="gn-ctl">
-              <button className="icon-btn" type="button" aria-label="打开目录" title="打开目录" onClick={() => void OpenWorkspaceDirectoryHandler()}><Icon name="folder-open" size={16} /></button>
-              <button className="quiet-btn" type="button" onClick={() => setShowMigrate(true)}><Icon name="folder-simple" size={15} />更改</button>
+            <div className="gn-row">
+              <div className="gn-txt"><span className="gn-t">启动时打开</span><span className="gn-d">每次打开应用先停在哪里。</span></div>
+              <div className="gn-ctl"><Select value={settings.startPage ?? 'last'} onChange={(value) => ApplySettings({ startPage: value as 'last' | 'home' })} ariaLabel="启动时打开" options={[{ value: 'last', label: '恢复上次的对话' }, { value: 'home', label: '打开工作区首页' }]} /></div>
             </div>
-          </div>
-          <div className="gn-cap">通知</div>
-          <RenderGeneralSwitch label="任务通知" description="应用未聚焦时，提醒任务完成、待确认和待回答的问题。" checked={settings.notifyOnComplete ?? true} onToggle={() => ApplySettings({ notifyOnComplete: !(settings.notifyOnComplete ?? true) })} />
-          <RenderGeneralSwitch label="通知提示音" description="通知出现时播放柔和短音，关闭任务通知后不播放。" checked={settings.notifySound ?? true} disabled={!(settings.notifyOnComplete ?? true)} onToggle={() => ApplySettings({ notifySound: !(settings.notifySound ?? true) })} />
-          <div className="gn-cap">更新</div>
-          <RenderGeneralSwitch label="自动下载更新" description="发现新版本后在后台下载，由你确认重启安装。" checked={settings.autoUpdate ?? true} onToggle={() => ApplySettings({ autoUpdate: !(settings.autoUpdate ?? true) })} />
-          <div className="gn-row">
-            <div className="gn-txt"><span className="gn-t">当前版本</span><span className="gn-d">Avery {__APP_VERSION__}</span></div>
-            <div className="gn-ctl"><button className="quiet-btn" type="button" onClick={CheckForUpdatesNotice}><Icon name="refresh" size={14} />检查更新</button></div>
-          </div>
-          <div className="gn-cap">系统</div>
-          <RenderGeneralSwitch label="开机时自动启动" description="登录系统后在后台启动，随时可以唤起。" checked={settings.autoLaunch ?? false} onToggle={() => void ToggleAutoLaunch()} />
-          <RenderGeneralSwitch label="关闭主窗口时最小化到托盘" description="点关闭按钮不退出应用，正在跑的任务继续。" checked={settings.closeToTray ?? true} onToggle={() => ApplySettings({ closeToTray: !(settings.closeToTray ?? true) })} />
-        </div> : <div className="gn-card">
-          <div className="gn-cap">头像与昵称</div>
-          <div className="gn-row">
-            <span className="avatar lg persona-avatar" data-av={settings.avatarStyle ?? 'default'} aria-hidden="true">{settings.avatarImage ? <img src={settings.avatarImage} alt="" /> : InitialOf(settings.nickname)}</span>
-            <div className="gn-txt">
-              <span className="gn-t">头像</span>
-              <span className="gn-d">不上传图片时，用昵称的首个字做默认头像，挑一套底色就行。</span>
-            </div>
-            <div className="gn-ctl pf-avs">
-              {AvatarStyles.map((style) => <button key={style.key} className="av-sw" type="button" data-av={style.key} aria-pressed={style.key === (settings.avatarStyle ?? 'default')} aria-label={style.label} title={style.label} onClick={() => ApplySettings({ avatarStyle: style.key })} />)}
-              <button className="quiet-btn" type="button" onClick={() => avatarFileRef.current?.click()}><Icon name="upload-simple" size={14} />上传图片</button>
-              {settings.avatarImage ? <button className="quiet-btn" type="button" onClick={() => ApplySettings({ avatarImage: '' })}>移除</button> : null}
-            </div>
-            <input ref={avatarFileRef} type="file" accept="image/*" className="pf-file" aria-hidden="true" tabIndex={-1} onChange={(event) => { void UploadAvatarHandler(event.target.files?.[0]); event.target.value = ''; }} />
-          </div>
-          <div className="gn-row">
-            <div className="gn-txt">
-              <span className="gn-t">昵称</span>
-              <span className="gn-d">侧边栏和欢迎页显示的名字，改完即生效。</span>
-            </div>
-            <div className="gn-ctl"><input className="set-inp pf-name" value={settings.nickname} maxLength={20} spellCheck={false} autoComplete="off" aria-label="昵称" onChange={(event) => ApplySettings({ nickname: event.target.value })} /></div>
-          </div>
-          <div className="gn-cap">自定义上下文</div>
-          <div className="gn-row stack">
-            <div className="gn-txt">
-              <span className="gn-t">语气与说话方式</span>
-              <span className="gn-d">写下希望 Avery 保持的语气、称呼和回答习惯，每次聊天都会带上这段内容。最多 {ContextMax} 字。</span>
-            </div>
-            <textarea className="set-inp pf-ctx" maxLength={ContextMax} rows={6} aria-label="自定义上下文" placeholder="例如：先给结论，再讲理由，语气像一个熟悉的同事。" value={contextDraft} onChange={(event) => setContextDraft(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); CommitContext(); } }} />
-            <div className="pf-ctx-foot">
-              <span className={`pf-count${contextDraft.length >= ContextMax ? ' full' : ''}`}>{contextDraft.length} / {ContextMax}</span>
-              <span className={`pf-state${contextDirty ? ' dirty' : ''}`}>{contextDirty ? '有改动还没保存' : '已保存'}</span>
-              <button className="pf-save" type="button" disabled={!contextDirty} onClick={CommitContext}>保存</button>
-            </div>
-          </div>
-          <div className="gn-cap">外观</div>
-          <div className="gn-row">
-            <div className="gn-txt"><span className="gn-t">字号大小</span><span className="gn-d">对话里 Avery 回复的字号，选完下面的预览跟着变。</span></div>
-            <div className="gn-ctl">
-              <div className="seg pf-seg" role="radiogroup" aria-label="字号大小">
-                {ChatFontSizes.map((size) => <button key={size.key} className={`seg-i${size.key === (settings.chatFontSize ?? 'md') ? ' sel' : ''}`} type="button" role="radio" aria-checked={size.key === (settings.chatFontSize ?? 'md')} aria-label={size.label} onClick={() => ApplySettings({ chatFontSize: size.key })}>{size.label}</button>)}
+          </section>
+          <section className="gn-card">
+            <h2 className="gn-cap">工作空间</h2>
+            <div className="gn-row">
+              <div className="gn-txt">
+                <span className="gn-line"><span className="gn-t">内容存放路径</span>{workspacePath && <span className="gn-path" data-native-title="true" title={workspacePath}>{workspacePath}</span>}</span>
+                <span className="gn-d">对话记录、附件和导出的文件都放在这个目录下；更改会走工作空间迁移流程。</span>
+              </div>
+              <div className="gn-ctl">
+                <button className="icon-btn" type="button" aria-label="打开目录" title="打开目录" onClick={() => void OpenWorkspaceDirectoryHandler()}><Icon name="folder-open" size={16} /></button>
+                <button className="quiet-btn" type="button" onClick={() => setShowMigrate(true)}><Icon name="folder-simple" size={15} />更改</button>
               </div>
             </div>
-          </div>
-          <div className="gn-preview" style={{ '--gp-fs': `${replyFontSizePx}px` } as CSSProperties}>
-            <div className="gp-head"><span className="lb">预览</span><span className="gp-size">{replyFontSizePx}px</span></div>
-            <div className="gp-msg">
-              <span className="avatar" aria-hidden="true">{InitialOf(settings.nickname)}</span>
-              <p>我把这份简历的实习经历按时间倒序重排了一遍，删掉了两处重复的描述。要我再压到一页吗？</p>
+          </section>
+          <section className="gn-card">
+            <h2 className="gn-cap">通知</h2>
+            <RenderGeneralSwitch label="任务通知" description="应用未聚焦时，提醒任务完成、待确认和待回答的问题。" checked={settings.notifyOnComplete ?? true} onToggle={() => ApplySettings({ notifyOnComplete: !(settings.notifyOnComplete ?? true) })} />
+            <RenderGeneralSwitch label="通知提示音" description="通知出现时播放柔和短音，关闭任务通知后不播放。" checked={settings.notifySound ?? true} disabled={!(settings.notifyOnComplete ?? true)} onToggle={() => ApplySettings({ notifySound: !(settings.notifySound ?? true) })} />
+          </section>
+          <section className="gn-card">
+            <h2 className="gn-cap">更新</h2>
+            <RenderGeneralSwitch label="自动下载更新" description="发现新版本后在后台下载，由你确认重启安装。" checked={settings.autoUpdate ?? true} onToggle={() => ApplySettings({ autoUpdate: !(settings.autoUpdate ?? true) })} />
+            <div className="gn-row">
+              <div className="gn-txt"><span className="gn-t">当前版本</span><span className="gn-d">Avery {__APP_VERSION__}</span></div>
+              <div className="gn-ctl"><button className="quiet-btn" type="button" onClick={CheckForUpdatesNotice}><Icon name="refresh" size={14} />检查更新</button></div>
             </div>
-          </div>
-        </div>}
+          </section>
+          <section className="gn-card">
+            <h2 className="gn-cap">系统</h2>
+            <RenderGeneralSwitch label="开机时自动启动" description="登录系统后在后台启动，随时可以唤起。" checked={settings.autoLaunch ?? false} onToggle={() => void ToggleAutoLaunch()} />
+            <RenderGeneralSwitch label="关闭主窗口时最小化到托盘" description="点关闭按钮不退出应用，正在跑的任务继续。" checked={settings.closeToTray ?? true} onToggle={() => ApplySettings({ closeToTray: !(settings.closeToTray ?? true) })} />
+          </section>
+        </> : <>
+          <section className="gn-card">
+            <h2 className="gn-cap">头像与昵称</h2>
+            <div className="gn-row">
+              <span className="avatar lg persona-avatar" data-av={settings.avatarStyle ?? 'default'} aria-hidden="true">{settings.avatarImage ? <img src={settings.avatarImage} alt="" /> : InitialOf(settings.nickname)}</span>
+              <div className="gn-txt">
+                <span className="gn-t">头像</span>
+                <span className="gn-d">不上传图片时，用昵称的首个字做默认头像，挑一套底色就行。</span>
+              </div>
+              <div className="gn-ctl pf-avs">
+                {AvatarStyles.map((style) => <button key={style.key} className="av-sw" type="button" data-av={style.key} aria-pressed={style.key === (settings.avatarStyle ?? 'default')} aria-label={style.label} title={style.label} onClick={() => ApplySettings({ avatarStyle: style.key })} />)}
+                <button className="quiet-btn" type="button" onClick={() => avatarFileRef.current?.click()}><Icon name="upload-simple" size={14} />上传图片</button>
+                {settings.avatarImage ? <button className="quiet-btn" type="button" onClick={() => ApplySettings({ avatarImage: '' })}>移除</button> : null}
+              </div>
+              <input ref={avatarFileRef} type="file" accept="image/*" className="pf-file" aria-hidden="true" tabIndex={-1} onChange={(event) => { void UploadAvatarHandler(event.target.files?.[0]); event.target.value = ''; }} />
+            </div>
+            <div className="gn-row">
+              <div className="gn-txt">
+                <span className="gn-t">昵称</span>
+                <span className="gn-d">侧边栏和欢迎页显示的名字，改完即生效。</span>
+              </div>
+              <div className="gn-ctl"><input className="set-inp pf-name" value={settings.nickname} maxLength={20} spellCheck={false} autoComplete="off" aria-label="昵称" onChange={(event) => ApplySettings({ nickname: event.target.value })} /></div>
+            </div>
+          </section>
+          <section className="gn-card">
+            <h2 className="gn-cap">自定义上下文</h2>
+            <div className="gn-row stack">
+              <div className="gn-txt">
+                <span className="gn-t">语气与说话方式</span>
+                <span className="gn-d">写下希望 Avery 保持的语气、称呼和回答习惯，每次聊天都会带上这段内容。最多 {ContextMax} 字。</span>
+              </div>
+              <textarea className="set-inp pf-ctx" maxLength={ContextMax} rows={6} aria-label="自定义上下文" placeholder="例如：先给结论，再讲理由，语气像一个熟悉的同事。" value={contextDraft} onChange={(event) => setContextDraft(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); CommitContext(); } }} />
+              <div className="pf-ctx-foot">
+                <span className={`pf-count${contextDraft.length >= ContextMax ? ' full' : ''}`}>{contextDraft.length} / {ContextMax}</span>
+                <span className={`pf-state${contextDirty ? ' dirty' : ''}`}>{contextDirty ? '有改动还没保存' : '已保存'}</span>
+                <button className="pf-save" type="button" disabled={!contextDirty} onClick={CommitContext}>保存</button>
+              </div>
+            </div>
+          </section>
+          <section className="gn-card">
+            <h2 className="gn-cap">外观</h2>
+            <div className="gn-row">
+              <div className="gn-txt"><span className="gn-t">字号大小</span><span className="gn-d">对话里 Avery 回复的字号，选完下面的预览跟着变。</span></div>
+              <div className="gn-ctl">
+                <div className="seg pf-seg" role="radiogroup" aria-label="字号大小">
+                  {ChatFontSizes.map((size) => <button key={size.key} className={`seg-i${size.key === (settings.chatFontSize ?? 'md') ? ' sel' : ''}`} type="button" role="radio" aria-checked={size.key === (settings.chatFontSize ?? 'md')} aria-label={size.label} onClick={() => ApplySettings({ chatFontSize: size.key })}>{size.label}</button>)}
+                </div>
+              </div>
+            </div>
+            <div className="gn-preview" style={{ '--gp-fs': `${replyFontSizePx}px` } as CSSProperties}>
+              <div className="gp-head"><span className="lb">预览</span><span className="gp-size">{replyFontSizePx}px</span></div>
+              <div className="gp-msg">
+                <span className="avatar" aria-hidden="true">{InitialOf(settings.nickname)}</span>
+                <p>我把这份简历的实习经历按时间倒序重排了一遍，删掉了两处重复的描述。要我再压到一页吗？</p>
+              </div>
+            </div>
+          </section>
+        </>}
         {/* 迁移确认弹窗跟着常规页渲染：触发按钮在常规页的工作空间行，此前被留在旧版最终 return 里导致点「更改」无响应。 */}
         <Modal
           open={showMigrate}
@@ -1049,8 +1052,8 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
       const pillText = pill === 'busy' ? '检测中' : pill === 'on' ? '已连接' : pill === 'undetected' ? '未检测' : '未连接';
       return <div className="settings-page is-set-page"><div className="set-root">
         <div className="set-head"><h1>浏览器控制</h1></div>
-        <div className="gn-card browser-settings-card">
-          <div className="gn-cap">浏览器</div>
+        <section className="gn-card browser-settings-card">
+          <h2 className="gn-cap">浏览器</h2>
           <div className="gn-row">
             <div className="gn-txt"><span className="gn-t">使用的浏览器</span><span className="gn-d">执行网页任务时打开哪一个，切换后立刻生效。</span></div>
             <div className="gn-ctl"><Select className="browser-engine-select" value={engine} disabled={browserSetupBusy} onChange={(value) => {
@@ -1082,36 +1085,27 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
               <button className="quiet-btn" type="button" disabled={browserRuntimeBusy || browserSetupBusy} onClick={() => void RefreshBrowserRuntime(true)}><Icon name="plugs-connected" size={14} />检测状态</button>
             </div>
           </div>
-          <div className="gn-cap">行为</div>
+        </section>
+        <section className="gn-card browser-settings-card">
+          <h2 className="gn-cap">行为</h2>
           <RenderGeneralSwitch label="任务结束后自动关闭标签页" description="对新浏览器任务生效：开启则结束后关闭任务页面；关闭则保留并交还你操作。" checked={settings.closeTaskTabs ?? true} onToggle={() => ApplySettings({ closeTaskTabs: !(settings.closeTaskTabs ?? true) })} />
-        </div>
-        <div className="gn-card">
-          <div className="gn-cap">定时任务授权</div>
-          <div className="gn-row stack">
-            <div className="gn-txt"><span className="gn-t">投递定时任务的浏览器授权</span><span className="gn-d">创建投递场景定时任务时，确认弹窗会同时授予该任务个人浏览器权限。到期后 Avery 可在后台启动浏览器并创建任务标签页；BOSS 或企业官网登录失效、验证码或站点风控仍会暂停任务。</span></div>
-            <div className="gn-ctl">
-              <Select value={cronBrowserTaskId} onChange={setCronBrowserTaskId} ariaLabel="查看投递定时任务授权" options={cronBrowserAccess?.tasks.length ? cronBrowserAccess.tasks.map((task) => ({
-                value: task.id,
-                label: `${task.browserAuthorized ? `已授权 · ${task.browserTaskGrant ? BrowserGrantPurposeLabels[task.browserTaskGrant.purpose] : '旧任务'}` : '未授权'} · ${task.title}`,
-              })) : [{ value: '', label: '暂无活动的投递定时任务' }]} />
-              {cronBrowserAccess?.tasks.find((task) => task.id === cronBrowserTaskId)?.browserAuthorized && <button className="quiet-btn danger" type="button" disabled={browserRuntimeBusy} onClick={() => void RevokeCronBrowserAccessHandler()}>撤销该任务授权</button>}
-            </div>
-          </div>
-        </div>
+        </section>
       </div></div>;
     }
     if (tab === 'api') return <div className="settings-page is-model-set">{RenderModelConfiguration()}</div>;
     if (tab === 'developer') {
       return <div className="settings-page is-set-page"><div className="set-root">
         <div className="set-head"><h1>开发者模式</h1></div>
-        <div className="gn-card">
-          <div className="gn-cap">开发者工具</div>
+        <section className="gn-card">
+          <h2 className="gn-cap">开发者工具</h2>
           <RenderGeneralSwitch label="启用开发者模式" description="开启后在侧边栏显示本地开发者工具。" checked={settings.developerMode} onToggle={() => ApplySettings({ developerMode: !settings.developerMode })} />
           <div className="gn-row">
             <div className="gn-txt"><span className="gn-t">打开开发者工具</span><span className="gn-d">查看本地日志、Trace 轨迹与上下文用量界面。</span></div>
             <div className="gn-ctl"><button className="quiet-btn" type="button" disabled={!settings.developerMode} onClick={() => SwitchTab('open-developer')}><Icon name="developer-mode" size={14} />打开</button></div>
           </div>
-          <div className="gn-cap">Trace 与上下文</div>
+        </section>
+        <section className="gn-card">
+          <h2 className="gn-cap">Trace 与上下文</h2>
           <div className="bw-hint"><Icon name="info" size={14} /><span>真实 Trace 可能包含简历、JD 与附件片段，仅保存在本机；关闭开发者模式后不再新增 Trace。</span></div>
           <div className="gn-row">
             <div className="gn-txt"><span className="gn-t">Trace 保留数量</span><span className="gn-d">默认 50，最多保留 100 条本地 Trace，失焦或回车保存。</span></div>
@@ -1121,7 +1115,9 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
             <div className="gn-txt"><span className="gn-t">自动压缩阈值</span><span className="gn-d">按 System、Tools 和 Messages 的完整输入计算，只能配置为 1–80 的整数。</span></div>
             <div className="gn-ctl"><div className="gn-num-wrap"><input className="gn-num" type="number" min="1" max="80" value={thresholdDraft} aria-label="自动压缩阈值" onChange={(event) => setThresholdDraft(event.target.value)} onBlur={CommitCompressionThreshold} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); CommitCompressionThreshold(); } }} /><span className="gn-num-suffix">%</span></div></div>
           </div>
-          <div className="gn-cap">本地模块</div>
+        </section>
+        <section className="gn-card">
+          <h2 className="gn-cap">本地模块</h2>
           <div className="gn-row stack">
             <div className="gn-txt"><span className="gn-t">本地模块目录</span><span className="gn-d">{moduleConfiguration?.status === 'active' ? `已启用：${moduleConfiguration.directoryName ?? '已选择目录'}。模块仅在启动会话前校验。` : '当前使用官方默认模块。选择本地模块目录前，请确认其来源可信。'}</span></div>
             <div className="gn-ctl">
@@ -1129,12 +1125,14 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
               <button className="quiet-btn danger" type="button" disabled={updatingModules || moduleConfiguration?.status !== 'active'} onClick={() => setShowResetModules(true)}>恢复官方默认模块</button>
             </div>
           </div>
-          <div className="gn-cap">危险操作</div>
+        </section>
+        <section className="gn-card">
+          <h2 className="gn-cap">危险操作</h2>
           <div className="gn-row">
             <div className="gn-txt"><span className="gn-t">清空 Trace</span><span className="gn-d">删除所有本地 Trace，不可撤销。</span></div>
             <div className="gn-ctl"><button className="quiet-btn danger" type="button" onClick={() => setShowClear(true)}><Icon name="trash-simple" size={14} />一键清空</button></div>
           </div>
-        </div>
+        </section>
         <Modal
           open={showResetModules}
           title="恢复官方默认模块？"
@@ -1165,12 +1163,23 @@ function SettingsPage({ onNavigateDeveloper, onClose, tab, onTabChange }: { onNa
 
   return <>
     <Modal open title="设置" variant="settings" onClose={() => SwitchTab('close')}>
-      <nav className="settings-dialog-nav" aria-label="设置分类">
-        {SettingsTabs.map((item) => <button key={item.id} type="button" className={`settings-dialog-tab${tab === item.id ? ' is-active' : ''}`} aria-current={tab === item.id ? 'page' : undefined} onClick={() => SwitchTab(item.id)}>
-          <Icon name={item.id === 'general' ? 'settings' : item.id === 'persona' ? 'account' : item.id === 'api' ? 'sliders' : item.id === 'browser' ? 'browser' : item.id === 'archive' ? 'archive' : 'developer-mode'} size={17} />
-          <span>{item.label}</span>
-        </button>)}
-      </nav>
+      <aside className="settings-dialog-nav">
+        <div className="settings-dialog-search">
+          <SearchInput leadingIconSize={15} value={searchQuery} aria-label="搜索设置" placeholder="搜索设置" autoComplete="off" onValueChange={setSearchQuery} onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Escape' && searchQuery) { event.preventDefault(); setSearchQuery(''); }
+            if (event.key === 'Enter' && searchTerms.length && visibleTabs[0]) { event.preventDefault(); SwitchTab(visibleTabs[0].id); }
+          }} />
+        </div>
+        <nav className="settings-dialog-tabs" aria-label="设置分类">
+          {activeTabIndex >= 0 && <span className="settings-dialog-tab-indicator" style={{ '--settings-tab-index': activeTabIndex } as CSSProperties} aria-hidden="true" />}
+          {visibleTabs.map((item) => <button key={item.id} type="button" className="settings-dialog-tab" aria-current={tab === item.id ? 'page' : undefined} onClick={() => SwitchTab(item.id)}>
+            <Icon name={item.icon} size={16} />
+            <span>{item.label}</span>
+          </button>)}
+          {visibleTabs.length === 0 && <p className="settings-dialog-no-results" role="status">没有匹配的设置</p>}
+        </nav>
+      </aside>
       <section key={tab} className="settings-dialog-content" aria-label={current.label}>{RenderSettingsContent()}</section>
     </Modal>
     {RenderLeaveDialog()}

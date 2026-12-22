@@ -1,44 +1,127 @@
 /* 设置独立于工作区页面，子确认框仍使用通用弹窗层，避免被设置面板遮挡。 */
 .settings-dialog-layer { z-index: 68; }
 .modal.settings-dialog {
-  --settings-dialog-gap: clamp(36px, calc((100dvh - 760px) / 2), 12vw);
-  width: calc(100vw - 2 * var(--settings-dialog-gap));
-  height: calc(100dvh - 2 * var(--settings-dialog-gap));
+  --settings-nav-top: 16px;
+  --settings-search-height: 34px;
+  --settings-header: 66px;
+  --group-inset: 20px;
+  --settings-search-gap: 12px;
+  width: 75vw;
+  height: 80dvh;
   max-height: none;
   border: 1px solid var(--border);
   overflow: hidden;
-  background: var(--panel);
+  background: var(--bg);
 }
-.settings-dialog-head { display: flex; align-items: center; flex: none; gap: 12px; height: 39.2px; padding: 0 20px 0 24px; border-bottom: 1px solid var(--border); }
-.settings-dialog-head .md-title { font-size: 13px; }
-.settings-dialog-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.settings-dialog-nav { display: flex; flex: 0 0 172px; flex-direction: column; gap: 4px; padding: 12px; overflow-y: auto; background: var(--surface); }
-.settings-dialog-tab { display: flex; flex: none; align-items: center; gap: 9px; min-height: 36px; border: 0; border-radius: var(--r-control); padding: 0 10px; color: var(--text-2); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer; transition: background-color .16s var(--ease), color .16s var(--ease); }
-.settings-dialog-tab .ph { flex: none; }
+.settings-dialog .settings-dialog-close {
+  position: absolute; z-index: 2; inset-block-start: var(--settings-nav-top); inset-inline-end: 16px; background: var(--panel);
+  width: var(--icon-button-size); height: var(--icon-button-size);
+}
+.settings-dialog-body { display: grid; grid-template-columns: clamp(168px, 19vw, 200px) minmax(0, 1fr); flex: 1; min-width: 0; min-height: 0; }
+.settings-dialog-nav {
+  display: flex; min-height: 0; flex-direction: column; gap: var(--settings-search-gap);
+  padding: var(--settings-nav-top) 4px 12px 16px; background: var(--bg);
+}
+.settings-dialog-search {
+  display: flex; flex: none; align-items: center; gap: 8px; height: var(--settings-search-height); padding: 0 10px;
+  border-radius: var(--r-control); color: var(--text-2); background: var(--panel);
+  transition: background-color .16s var(--ease);
+}
+.settings-dialog-search:focus-within { background: var(--panel); }
+.settings-dialog .settings-dialog-search > input {
+  width: 100%; min-width: 0; min-height: 0; height: 100%; border: 0; border-radius: 0; padding: 0;
+  outline: none; box-shadow: none; background: transparent; color: var(--text); font-size: 13px;
+}
+.settings-dialog .settings-dialog-search > input:focus { background: transparent; }
+.settings-dialog-search > input::placeholder { color: var(--text-3); }
+.settings-dialog-tabs {
+  --settings-tab-height: 36px;
+  --settings-tab-gap: 4px;
+  position: relative; display: flex; min-height: 0; flex-direction: column; gap: var(--settings-tab-gap);
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.settings-dialog-tab-indicator {
+  position: absolute; inset: 0 0 auto; height: var(--settings-tab-height);
+  border-radius: var(--r-control); background: var(--nav-selected-bg); pointer-events: none;
+  translate: 0 calc(var(--settings-tab-index) * (var(--settings-tab-height) + var(--settings-tab-gap)));
+  transition: translate .2s var(--ease), background-color .16s var(--ease);
+}
+.settings-dialog-tabs:has([aria-current]:is(:hover, :focus-visible)) .settings-dialog-tab-indicator { background: var(--nav-selected-focus-bg); }
+.settings-dialog-tab {
+  position: relative; display: flex; flex: 0 0 var(--settings-tab-height); align-items: center; gap: 9px;
+  border: 0; border-radius: var(--r-control); padding: 0 10px; background: transparent;
+  color: var(--text-2); font-size: 13px; font-weight: 400; text-align: left;
+  transition: background-color .16s var(--ease), color .16s var(--ease);
+}
+.settings-dialog-tab .app-icon { flex: none; }
+.settings-dialog-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-dialog-tab:hover, .settings-dialog-tab:focus-visible { background: var(--nav-hover-bg); color: var(--text); outline: none; box-shadow: none; }
-.settings-dialog-tab.is-active { background: var(--nav-selected-bg); color: var(--text); }
-.settings-dialog-tab.is-active:is(:hover, :focus-visible) { background: var(--nav-selected-focus-bg); }
-/* 滚动槽位始终成对保留；正文沿用 set-root 的左右留白，不因切换分类产生位移。 */
-.settings-dialog-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; container-type: inline-size; }
-.settings-dialog .gn-card { max-width: none; }
-.settings-dialog .model-set-scope .set-card { grid-template-columns: 180px minmax(0, 1fr); }
-.settings-dialog .model-set-scope .set-pane { padding: 16px 24px 24px; }
-.settings-dialog .set-head h1 { font-size: 24px; }
+.settings-dialog-tab[aria-current] { background: transparent; color: var(--text); }
+.settings-dialog-no-results { margin: 6px 10px; color: var(--text-3); font-size: 12px; }
+/* 分类标题和分组标题共享同一滚动容器，分组到末尾时自然交接。 */
+.settings-dialog-content {
+  min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  isolation: isolate; container-type: size; scrollbar-gutter: stable;
+  scroll-padding-top: calc(var(--settings-header) + 76px);
+  animation: settingsContentIn .18s var(--ease);
+}
+@keyframes settingsContentIn { from { opacity: .35; } to { opacity: 1; } }
+.settings-dialog .set-root { padding: 0 16px 16px; }
+.settings-dialog .set-head {
+  position: sticky; top: 0; z-index: 4; height: var(--settings-header);
+  align-items: center; margin: 0; padding: 0 48px 0 2px; background: var(--bg);
+}
+.settings-dialog .set-head h1 { font-size: 23px; font-weight: 500; color: var(--text); }
+.settings-dialog .set-head :is(.quiet-btn.gn-reset,.set-refresh) { margin-left: auto; background: var(--panel); }
+.settings-dialog .set-head :is(.quiet-btn.gn-reset,.set-refresh):hover { background: var(--surface-2); }
+.settings-dialog .set-root .gn-card {
+  max-width: none; margin: 0; padding: 0 var(--group-inset) 4px; overflow: visible;
+  border: 0; border-radius: 20px; background: var(--panel);
+}
+.settings-dialog .set-root .gn-card + .gn-card { margin-top: 14px; }
+.settings-dialog :is(.gn-cap,.set-d-head,.archive-table th) {
+  position: sticky; top: var(--settings-header); z-index: 2;
+}
+.settings-dialog .gn-cap {
+  margin: 0; padding: 16px 0 9px; background: var(--panel); color: var(--text);
+  font-size: 16px; line-height: 1.45; font-weight: 500; letter-spacing: 0;
+}
+.settings-dialog .gn-row { padding: 13px 0; gap: 16px; }
+.settings-dialog .set-root .bw-hint { padding: 2px 0 8px; background: transparent; }
+:root .settings-dialog .gn-card .gn-num-wrap input.gn-num { width: 68px; border-radius: var(--r-control) 0 0 var(--r-control); }
+.settings-dialog .gn-num-wrap .gn-num-suffix { width: 28px; border: 0; background: var(--neutral-control); padding-right: 8px; }
+.settings-dialog .gn-preview { padding: 4px 0 12px; border: 0; background: transparent; }
+
+.settings-dialog .model-set-scope .set-card {
+  grid-template-columns: 174px minmax(0, 1fr); gap: 12px; align-items: start;
+  overflow: visible; margin: 0; background: transparent; border: 0;
+}
+.settings-dialog .model-set-scope .set-side {
+  position: sticky; top: var(--settings-header); max-height: calc(100cqh - var(--settings-header) - 16px);
+  overflow-y: auto; background: var(--panel); border: 0; border-radius: 20px;
+}
+.settings-dialog .model-set-scope .set-pane { gap: 14px; padding: 0; }
+.settings-dialog .model-set-scope :is(.provider-config, .model-tiers) {
+  min-width: 0; padding: 0 var(--group-inset) 20px; border: 0; border-radius: 20px; background: var(--panel);
+}
+.settings-dialog .set-d-head { background: var(--panel); padding: 14px 0; }
+.settings-dialog .model-tiers .set-d-head { padding-bottom: 8px; }
+.settings-dialog .archive-table-wrap { overflow: clip; }
+.settings-dialog .archive-heading { margin-bottom: 0; }
 @container (max-width: 660px) {
   .settings-dialog .model-set-scope .set-card { grid-template-columns: minmax(0, 1fr); }
-  .settings-dialog .model-set-scope .set-side { border-right: 0; border-bottom: 1px solid var(--border); border-radius: calc(var(--r-card) - 1px) calc(var(--r-card) - 1px) 0 0; }
-  .settings-dialog .model-set-scope .set-pane { padding: 20px 18px 24px; }
+  .settings-dialog .model-set-scope .set-side { position: static; max-height: 168px; }
+  .settings-dialog .archive-heading { align-content: center; gap: 3px 12px; }
   .settings-dialog .gn-row:not(.stack) { flex-wrap: wrap; gap: 12px; }
   .settings-dialog .gn-txt { flex-basis: 180px; }
   .settings-dialog .gn-ctl { max-width: 100%; flex-wrap: wrap; }
 }
 @media (max-width: 680px) {
-  .modal.settings-dialog { --settings-dialog-gap: 12px; }
-  .settings-dialog-nav { flex-basis: 148px; padding: 8px; }
-  .settings-dialog-head .md-title { font-size: 12px; }
-  .settings-dialog-tab { gap: 7px; padding-inline: 8px; font-size: 12px; white-space: nowrap; }
+  .settings-dialog-nav { padding-inline: 8px; }
+  .settings-dialog-tab, .settings-dialog-search { gap: 6px; padding-inline: 7px; }
+  .settings-dialog-tab, .settings-dialog .settings-dialog-search > input { font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .settings-dialog { animation: none; }
-  .settings-dialog-tab { transition: none; }
+  .settings-dialog, .settings-dialog-content { animation: none; }
+  .settings-dialog-tab, .settings-dialog-tab-indicator, .settings-dialog-search { transition: none; }
 }

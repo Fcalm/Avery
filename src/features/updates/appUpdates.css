@@ -2,7 +2,7 @@
 .app-update-position { position: fixed; right: 20px; bottom: 20px; z-index: 65; max-width: calc(100vw - 40px); }
 .app-update-notice, .app-update-compact {
   border: 1px solid var(--border); border-radius: var(--r-card); background: var(--raised);
-  box-shadow: 0 8px 32px rgba(24, 24, 27, .14), 0 2px 8px rgba(24, 24, 27, .06);
+  box-shadow: var(--menu-shadow);
   animation: appUpdateIn .22s var(--ease) both;
 }
 .app-update-notice { width: 300px; max-width: calc(100vw - 40px); padding: 16px; font-size: 12px; }
@@ -25,6 +25,6 @@
 .app-update-compact { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 12px; color: var(--text-2); font-size: 12px; text-align: left; }
 .app-update-compact > i:first-child { color: var(--accent); }
 .app-update-compact:hover { background: var(--surface); }
-[data-theme="dark"] :is(.app-update-notice, .app-update-compact) { box-shadow: 0 8px 32px rgba(0, 0, 0, .32), 0 2px 8px rgba(0, 0, 0, .16); }
+[data-theme="dark"] :is(.app-update-notice, .app-update-compact) { box-shadow: var(--menu-shadow); }
 @keyframes appUpdateIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .app-update-notice, .app-update-compact { animation: none; } }

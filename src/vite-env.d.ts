@@ -16,6 +16,7 @@ interface DesktopWindowBridge {
   GetWorkspaceDirectory: () => Promise<string>;
   OpenDeepSeekApiKeys: () => Promise<ResultEnvelope<boolean>>;
   OpenProviderDashboard: (provider: string) => Promise<ResultEnvelope<boolean>>;
+  OpenJobLink: (url: string) => Promise<ResultEnvelope<boolean>>;
   OpenBrowserExtensionSetup: (engine: import('@avery/contracts').ExtensionBrowserEngine) => Promise<ResultEnvelope<import('@avery/contracts').BrowserExtensionSetup>>;
   OpenEgoBrowserSetup: () => Promise<ResultEnvelope<import('@avery/contracts').EgoBrowserSetup>>;
   /** MiMo 控制台 Cookie 只在主进程的隔离会话中使用，桥接仅返回脱敏状态。 */

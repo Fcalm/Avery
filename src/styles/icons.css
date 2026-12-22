@@ -1,0 +1,11 @@
+/* Lucide SVG 由应用打包，保留功能图标的尺寸、颜色和动画挂钩。 */
+.app-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  vertical-align: middle;
+  font-style: normal;
+  line-height: 1;
+}
+.app-icon > .lucide { display: block; width: 100%; height: 100%; flex: none; }

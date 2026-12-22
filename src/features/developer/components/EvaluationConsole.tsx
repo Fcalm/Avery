@@ -630,7 +630,15 @@ function EvaluationProjectConsole() {
   const judgeDirty = judgeDraft !== (selected?.judgePrompt ?? '') || rubricDraft !== (selected?.rubric ?? '') || judgeStrictJsonDraft !== (selected?.judgeStrictJson === true) || JSON.stringify(dimensionsDraft) !== JSON.stringify(selected?.config.rubricDimensions ?? DefaultRubricDimensions);
   const promptDirty = JSON.stringify(candidateDraft) !== JSON.stringify(selected?.config.candidates ?? []);
 
-  return <div className="evaluation-console">
+  return <div className="standard-page developer-page workspace-page">
+    <header className="view-h">
+      <h1>{view === 'compare' ? '评测对比' : '评测'}</h1>
+      <div className="vh-act">
+        <Button variant="quiet" disabled={refreshing} onClick={() => void Refresh().catch(() => undefined)}><Icon name="refresh" size={15} />{refreshing ? '刷新中…' : '刷新'}</Button>
+        <Button variant="primary" onClick={OpenCreate}><Icon name="plus" size={15} />新建评测</Button>
+      </div>
+    </header>
+    <div className="evaluation-console">
     <div className="eval-main">
       {refreshError && <p role="alert">{refreshError}<Button variant="quiet" onClick={() => void Refresh().catch(() => undefined)}>重试读取列表</Button></p>}
       {refreshing && !projects.length && <p role="status">正在读取评测列表…</p>}
@@ -638,10 +646,9 @@ function EvaluationProjectConsole() {
         <span className="ev-empty-mark"><Icon name="flask" size={21} /></span>
         <h2>还没有评测</h2>
         <p>创建一个评测，选择测试集与 Prompt 候选后开始运行；结果会按题目逐条落在右侧。</p>
-        <Button variant="quiet" onClick={OpenCreate}><Icon name="plus" size={14} />新建评测</Button>
       </div> : view !== 'compare' ? <div className="eval-split">
         <section className="eval-config" aria-label="评测配置">
-          <div className="ev-card">
+          <div className="ev-card flat-accent" data-accent="blue">
             <div className="ev-card-head">
               <div className="ev-card-titles"><h2>{selected.name}</h2><p>{selected.runnerType === 'prompt' ? 'Prompt 测评 · 由评判模型打分' : '浏览器测评 · 确定性断言评分'} · {selected.datasetCaseCount} 题</p></div>
               <span className={`ev-tag ${activeRun ? 'is-accent' : ''}`}>{activeRun ? '进行中' : (displayRun ? RunStatusText(displayRun.status) : '未开始')}</span>
@@ -1013,5 +1020,6 @@ function EvaluationProjectConsole() {
         </div>
       </aside>
     </div>, document.body)}
+    </div>
   </div>;
 }

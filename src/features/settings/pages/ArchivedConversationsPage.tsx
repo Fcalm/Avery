@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useUiStore } from '../../../app/UiStore';
 import { Icon } from '../../../shared/components/Icon';
+import { SearchInput } from '../../../shared/components/SearchInput';
 import { DialogButton, Modal, Select } from '../../../shared/components/UI';
 import { useConversations, useDeleteArchivedConversations, useSetConversationArchived } from '../../conversation/api/conversationQueries';
 import { WORKSPACE_QUERY_KEY, type WorkspaceData } from '../../workspace/api/workspaceData';
@@ -108,7 +109,7 @@ export function ArchivedConversationsPage() {
   return <div className="settings-page is-set-page archive-settings"><div className="set-root">
     <div className="set-head archive-heading"><div className="archive-heading-left"><h1>已归档对话</h1><span className="archive-count" aria-label={`归档对话数量：${visible.length}`} aria-live="polite">{visible.length}</span></div><span className="archive-retention" title="按每条对话的清理时间计算"><Icon name="clock" size={14} />归档后保留 {ArchiveRetentionDays} 天</span></div>
     <div className="archive-toolbar" role="group" aria-label="筛选已归档对话">
-      <label className="archive-search"><Icon name="search" size={15} /><input ref={searchRef} type="search" aria-label="搜索归档对话" placeholder="搜索对话标题" autoComplete="off" value={query} onChange={(event) => SetQuery(event.target.value)} /></label>
+      <div className="archive-search"><SearchInput leadingIconSize={15} inputRef={searchRef} aria-label="搜索归档对话" placeholder="搜索对话标题" autoComplete="off" value={query} onValueChange={SetQuery} /></div>
       <Select className="archive-project-filter" value={project} options={projectOptions} onChange={SetProject} ariaLabel="筛选所属项目" />
       <Select className="archive-sort-filter" value={sort} options={[{ value: 'expiry', label: '最早清理优先' }, { value: 'archive', label: '最近归档优先' }]} onChange={(value) => SetSort(value as ArchiveSort)} ariaLabel="排序方式" />
       <button className="archive-delete-all" type="button" disabled={!items.length || busy} onClick={() => SetPending({ kind: 'delete-all', items: [...items] })}><Icon name="delete" size={14} />删除所有对话</button>

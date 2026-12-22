@@ -2,22 +2,21 @@
 .archive-settings { container-type: inline-size; }
 .archive-heading { justify-content: space-between; gap: 16px; margin-bottom: 25px; }
 .archive-heading-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.archive-count { flex: none; border-radius: 999px; padding: 1px 8px; color: var(--text-2); background: var(--surface-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.archive-count { flex: none; border-radius: 16px; padding: 1px 8px; color: var(--text-2); background: var(--surface-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .archive-retention { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--text-2); font-size: 12px; white-space: nowrap; }
 .archive-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
-.archive-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 100px; height: 36px; border: 1px solid var(--border); border-radius: 10px; padding: 0 10px; background: var(--raised); transition: background-color .16s var(--ease); }
-.archive-search > .ph { flex: none; color: var(--text-3); }
+.archive-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 100px; height: 36px; border: 1px solid var(--border); border-radius: 8px; padding: 0 10px; background: var(--raised); transition: background-color .16s var(--ease); }
 .archive-settings .archive-search > input { width: 100%; min-width: 0; height: 100%; border: 0; border-radius: 0; padding: 0; color: var(--text); background: transparent; font: inherit; font-size: 12.5px; box-shadow: none; }
 .archive-search > input::placeholder { color: var(--text-3); }
 .archive-search:focus-within { background: var(--control-focus-surface); }
 :root .archive-search > input:focus { background: transparent; }
 .archive-toolbar .custom-select { flex: 0 1 160px; min-width: 110px; width: auto; }
-.archive-toolbar .custom-select-trigger { height: 36px; min-height: 36px; border-color: var(--border); border-radius: 10px; padding: 0 10px; background: var(--raised); font-size: 12px; }
+.archive-toolbar .custom-select-trigger { height: 36px; min-height: 36px; border-color: var(--border); border-radius: 8px; padding: 0 10px; background: var(--raised); font-size: 12px; }
 .archive-toolbar .custom-select-trigger:is(:hover, :focus, [aria-expanded="true"]) { background: var(--control-focus-surface); }
-.archive-delete-all { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-height: 36px; border: 1px solid var(--border); border-radius: 10px; padding: 0 11px; color: var(--danger); font-size: 12px; white-space: nowrap; }
+.archive-delete-all { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-height: 36px; border: 1px solid var(--border); border-radius: 8px; padding: 0 11px; color: var(--danger); font-size: 12px; white-space: nowrap; }
 .archive-delete-all:hover:not(:disabled), .archive-delete-all:focus-visible { background: var(--danger-soft, rgba(180,65,60,.08)); }
 .archive-settings button:disabled { cursor: default; opacity: .5; }
-.archive-table-wrap { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.archive-table-wrap { border: 1px solid var(--border); border-radius: 16px; overflow: hidden; }
 .archive-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .archive-table th { height: 39px; color: var(--text-2); background: var(--surface); text-align: left; font-size: 11.5px; font-weight: 500; }
 .archive-table :is(th, td) { padding: 0 16px; }
@@ -29,21 +28,21 @@
 .archive-table tbody tr { transition: background-color .16s var(--ease); }
 .archive-table tbody tr:hover { background: var(--surface); }
 .archive-title-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.archive-title-cell > .ph { flex: none; color: var(--text-3); }
+.archive-title-cell > .app-icon { flex: none; color: var(--text-3); }
 .archive-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; line-height: 1.65; }
 .archive-project { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-2); font-size: 12px; }
-.archive-project > .ph { flex: none; }
+.archive-project > .app-icon { flex: none; }
 .archive-project > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .archive-project.is-missing { color: var(--text-3); }
 .archive-deadline { color: var(--text-2); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .archive-deadline.is-urgent { color: var(--danger); font-weight: 500; }
-.archive-deadline.is-urgent::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 999px; vertical-align: 2px; background: var(--danger); }
+.archive-deadline.is-urgent::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 16px; vertical-align: 2px; background: var(--danger); }
 .archive-actions { display: flex; align-items: center; justify-content: flex-end; gap: 3px; white-space: nowrap; }
-.archive-action { display: inline-flex; align-items: center; gap: 5px; border-radius: 10px; padding: 6px; color: var(--text-2); font-size: 12px; }
+.archive-action { display: inline-flex; align-items: center; gap: 5px; border-radius: 8px; padding: 6px; color: var(--text-2); font-size: 12px; }
 .archive-action.is-restore:is(:hover, :focus-visible) { color: var(--accent); background: var(--accent-soft); }
 .archive-action.is-delete:is(:hover, :focus-visible) { color: var(--danger); background: var(--danger-soft, rgba(180,65,60,.08)); }
 .archive-empty { padding: 64px 16px; text-align: center; }
-.archive-empty > .ph { margin-bottom: 12px; color: var(--text-3); }
+.archive-empty > .app-icon { margin-bottom: 12px; color: var(--text-3); }
 .archive-empty p { margin: 0 0 12px; color: var(--text-2); font-size: 13px; }
 .archive-empty button { color: var(--accent); font-size: 12px; }
 .archive-settings :is(button, input):focus-visible, .modal:has(.archive-confirm-content) button:focus-visible { outline: none; box-shadow: none; }
@@ -54,7 +53,7 @@
 .archive-confirm-content { display: block; color: var(--text-2); font-size: 12.5px; line-height: 1.7; }
 .modal:has(.archive-confirm-content) .cf-text { margin: 0; }
 .archive-confirm-content:not(:has(.archive-confirm-subject)) { margin-top: 12px; }
-.archive-confirm-subject { display: block; margin: 13px 0 10px; border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--surface); }
+.archive-confirm-subject { display: block; margin: 13px 0 10px; border: 1px solid var(--border); border-radius: 8px; padding: 11px 12px; background: var(--surface); }
 .archive-confirm-subject > strong { display: block; color: var(--text); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .archive-confirm-subject > .archive-project { margin-top: 5px; }
 .archive-confirm-text { display: block; }

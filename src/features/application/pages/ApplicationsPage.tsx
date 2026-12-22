@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ActionCard, Breakdown, WeekTrend } from '../../../shared/components/OverviewCards';
+import { LocalDateKey, RecentWeek } from '../../../shared/utils/week';
 import { useUiStore } from '../../../app/UiStore';
 import { useApplications, useDeleteApplication, useMoveApplicationStatus, useUpsertApplication } from '../../../features/application/api/applicationQueries';
 import { AppendApplicationTimeline, GetApplicationTimeline, type ApplicationTimelineEntry } from '../applicationTimeline';
@@ -7,6 +8,7 @@ import { useJobs } from '../../../features/job/api/jobQueries';
 import { useResumes } from '../../../features/resume/api/resumeQueries';
 import { CreateEntityId } from '../../workspace/api/workspaceData';
 import { DialogButton, FormField, Modal, Select } from '../../../shared/components/UI';
+import { SearchInput } from '../../../shared/components/SearchInput';
 import { Icon } from '../../../shared/components/Icon';
 import { ApplicationStatusLabel, ChannelLabel } from '../../../shared/utils/format';
 import type { Application, ApplicationStatus, Job, PageId } from '../../../types/domain';
@@ -15,13 +17,13 @@ import { useInvalidFormFeedback } from '../../../shared/forms/useInvalidFormFeed
 
 /** 三阶段模型：只保留已投递/笔试/面试（不做旧版本兼容，已收藏/已结束记录不再展示）。 */
 const Statuses: ApplicationStatus[] = ['applied', 'written_test', 'interviewing'];
-const BoardColumns: Array<{ id: string; status: ApplicationStatus; label: string }> = [
-  { id: 'applied', status: 'applied', label: '已投递' },
-  { id: 'written_test', status: 'written_test', label: '笔试' },
-  { id: 'interviewing', status: 'interviewing', label: '面试' },
+const BoardColumns: Array<{ id: string; status: ApplicationStatus; label: string; empty: string }> = [
+  { id: 'applied', status: 'applied', label: '已投递', empty: '暂无投递记录' },
+  { id: 'written_test', status: 'written_test', label: '笔试', empty: '暂无笔试记录' },
+  { id: 'interviewing', status: 'interviewing', label: '面试', empty: '暂无面试记录' },
 ];
 
-/** 与阶段对应的默认跟进文案；卡片有下一步日期时改显“下一步 M/D”。 */
+/** 详情与跟进列表在尚未安排下一步日期时使用的阶段文案。 */
 const NextByStatus: Record<ApplicationStatus, string> = {
   saved: '待投递',
   applied: '已投递，暂无回音',
@@ -41,37 +43,15 @@ function StageLabel(status: ApplicationStatus): string {
   return BoardColumns.find((column) => column.status === status)?.label ?? ApplicationStatusLabel[status];
 }
 
-/** 本地日历日期 YYYY-MM-DD；不用 toISOString，避免 UTC 偏移把当天算错。 */
-function LocalDateKey(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-/** 最近七天的 M/D 标签，旧 → 新，与折线图 X 轴一致。 */
-function WeekLabels(): string[] {
-  const labels: string[] = [];
-  for (let offset = 6; offset >= 0; offset--) {
-    const date = new Date();
-    date.setDate(date.getDate() - offset);
-    labels.push(`${date.getMonth() + 1}/${date.getDate()}`);
+/** 投递日使用本地日历，不把 UTC 午夜当作新的一天。 */
+function WeekCounts(applications: Application[], today: string) {
+  const days = RecentWeek(new Date(`${today}T00:00:00`));
+  const byDate = new Map(days.map((day) => [day.date, day]));
+  for (const { appliedAt } of applications) {
+    const day = appliedAt && byDate.get(appliedAt);
+    if (day) day.count++;
   }
-  return labels;
-}
-
-/** 最近七天的投递量（按 appliedAt 日历日统计），旧 → 新。 */
-function WeekCounts(applications: Application[]): number[] {
-  const keys: string[] = [];
-  for (let offset = 6; offset >= 0; offset--) {
-    const date = new Date();
-    date.setDate(date.getDate() - offset);
-    keys.push(LocalDateKey(date));
-  }
-  const buckets = new Map(keys.map((key) => [key, 0]));
-  applications.forEach((application) => {
-    if (application.appliedAt && buckets.has(application.appliedAt)) buckets.set(application.appliedAt, (buckets.get(application.appliedAt) ?? 0) + 1);
-  });
-  return keys.map((key) => buckets.get(key) ?? 0);
+  return days;
 }
 
 /** 原型用数据里的 urgent 标记临近节点；投递没有该字段，按“下一步日期距今 2 天内（含逾期）且流程未结束”推导。 */
@@ -84,130 +64,8 @@ function IsUrgent(application: Application): boolean {
   return target.getTime() - today.getTime() <= 2 * 24 * 60 * 60 * 1000;
 }
 
-const CHART_WIDTH = 560;
-const CHART_HEIGHT = 186;
-const CHART_PAD = { left: 30, right: 14, top: 18, bottom: 30 };
-
-/** 最近七日折线图：结构与动画一比一对齐原型 lineChart/wireChart/animateLine。 */
-function WeekChart({ week, labels }: { week: number[]; labels: string[] }) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const lineRef = useRef<SVGPathElement | null>(null);
-  const tipRef = useRef<HTMLDivElement | null>(null);
-  const tipLineRef = useRef<SVGLineElement | null>(null);
-  const tipDotRef = useRef<SVGCircleElement | null>(null);
-  const max = Math.max(4, Math.max(...week) + 1);
-  const innerWidth = CHART_WIDTH - CHART_PAD.left - CHART_PAD.right;
-  const innerHeight = CHART_HEIGHT - CHART_PAD.top - CHART_PAD.bottom;
-  const step = innerWidth / (week.length - 1);
-  const X = (index: number) => CHART_PAD.left + step * index;
-  const Y = (value: number) => CHART_PAD.top + innerHeight - (innerHeight * value) / max;
-  const points = week.map((value, index) => [X(index), Y(value)] as const);
-  const linePath = points.map(([x, y], index) => `${index ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-  const areaPath = `${linePath} L ${points[points.length - 1][0].toFixed(1)} ${(CHART_PAD.top + innerHeight).toFixed(1)} L ${CHART_PAD.left} ${(CHART_PAD.top + innerHeight).toFixed(1)} Z`;
-
-  useEffect(() => {
-    // 折线生长动画按路径总长回拉 dashoffset；reduce-motion 用户直接呈现静态折线。
-    const line = lineRef.current;
-    if (!line || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const length = line.getTotalLength();
-    line.style.strokeDasharray = String(length);
-    line.style.strokeDashoffset = String(length);
-    line.style.transition = 'stroke-dashoffset .95s cubic-bezier(.16,1,.3,1)';
-    const frame = requestAnimationFrame(() => requestAnimationFrame(() => { line.style.strokeDashoffset = '0'; }));
-    return () => cancelAnimationFrame(frame);
-  }, []);
-
-  function HandlePointEnter(event: ReactMouseEvent<SVGRectElement>) {
-    // 悬停反馈只改类名与属性（原型 wireChart 的做法）：dragover/悬停是高频事件，走 React 状态会整板重渲染。
-    const rect = event.currentTarget;
-    const wrap = wrapRef.current;
-    if (!wrap) return;
-    const x = Number(rect.dataset.x);
-    const y = Number(rect.dataset.y);
-    wrap.classList.add('hot');
-    if (tipRef.current) {
-      tipRef.current.textContent = `${rect.dataset.label} 投出 ${rect.dataset.v} 份`;
-      tipRef.current.style.left = `${Math.min(Math.max((x / CHART_WIDTH) * 100, 9), 91)}%`;
-      tipRef.current.style.top = `${(y / CHART_HEIGHT) * 100}%`;
-    }
-    tipLineRef.current?.setAttribute('x1', String(x));
-    tipLineRef.current?.setAttribute('x2', String(x));
-    tipDotRef.current?.setAttribute('cx', String(x));
-    tipDotRef.current?.setAttribute('cy', String(y));
-  }
-
-  function HandleChartLeave() { wrapRef.current?.classList.remove('hot'); }
-
-  return <div className="chart-wrap" ref={wrapRef} onMouseLeave={HandleChartLeave}>
-    <svg className="chart" viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`} role="img" aria-label="最近七日投递数量折线图">
-      <defs>
-        <linearGradient id="appAreaFill" x1="0" y1="0" x2="0" y2="1">
-          <stop className="g-stop-0" offset="0%"></stop>
-          <stop className="g-stop-1" offset="100%"></stop>
-        </linearGradient>
-      </defs>
-      {[0, Math.round(max / 2), max].map((tick) => <g key={tick}>
-        <line className="grid" x1={CHART_PAD.left} y1={Y(tick).toFixed(1)} x2={CHART_WIDTH - CHART_PAD.right} y2={Y(tick).toFixed(1)}></line>
-        <text className="axis" x={CHART_PAD.left - 8} y={(Y(tick) + 3.5).toFixed(1)} textAnchor="end">{tick}</text>
-      </g>)}
-      {labels.map((label, index) => <text className="axis" key={`${label}-${index}`} x={X(index).toFixed(1)} y={CHART_HEIGHT - 10} textAnchor="middle">{label}</text>)}
-      <path className="area" d={areaPath}></path>
-      <path className="line" ref={lineRef} d={linePath}></path>
-      {points.map(([x, y], index) => <circle className="dot" key={index} cx={x.toFixed(1)} cy={y.toFixed(1)} r="3.4" style={{ animationDelay: `${360 + index * 70}ms` }}></circle>)}
-      <line className="tip-line" ref={tipLineRef} y1={CHART_PAD.top} y2={CHART_PAD.top + innerHeight}></line>
-      <circle className="tip-dot" ref={tipDotRef} r="4.6"></circle>
-      {points.map(([x, y], index) => <rect className="hit" key={index} x={(x - step / 2).toFixed(1)} y={CHART_PAD.top} width={step.toFixed(1)} height={innerHeight} data-x={x.toFixed(1)} data-y={y.toFixed(1)} data-v={week[index]} data-label={labels[index]} onMouseEnter={HandlePointEnter}></rect>)}
-    </svg>
-    <div className="chart-tip" ref={tipRef}></div>
-  </div>;
-}
-
-/** 进展圆环：分段颜色与分段间隙一比一对齐原型 donut/animateDonut。 */
-function ProgressDonut({ segments, total }: { segments: Array<{ cls: string; count: number }>; total: number }) {
-  const radius = 54;
-  const circumference = 2 * Math.PI * radius;
-  const gap = 3;
-  const arcRefs = useRef<Array<SVGCircleElement | null>>([]);
-  const signature = segments.map((segment) => segment.count).join(',');
-  const safeTotal = total || 1;
-  let accumulated = 0;
-  let arcIndex = 0;
-  const arcs = segments.flatMap((segment) => {
-    if (!segment.count) return [];
-    const fraction = segment.count / safeTotal;
-    const length = Math.max(circumference * fraction - gap, 2);
-    const staggerIndex = arcIndex++;
-    const arc = <circle key={segment.cls} ref={(element) => { arcRefs.current[staggerIndex] = element; }} className={`seg-arc ${segment.cls}`} cx="70" cy="70" r={radius} strokeDasharray={`${length.toFixed(1)} ${(circumference - length).toFixed(1)}`} strokeDashoffset={(-circumference * accumulated).toFixed(1)}></circle>;
-    accumulated += fraction;
-    return [arc];
-  });
-
-  useEffect(() => {
-    // 数据变化时组件以新 signature 重挂载，分段从 0 生长到目标弧长，相邻段错峰 90ms。
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    arcRefs.current.forEach((arc, index) => {
-      if (!arc) return;
-      const target = arc.getAttribute('stroke-dasharray');
-      if (!target) return;
-      arc.style.transition = '';
-      arc.style.strokeDasharray = `0 ${circumference.toFixed(1)}`;
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        arc.style.transition = `stroke-dasharray .8s cubic-bezier(.16,1,.3,1) ${index * 90}ms`;
-        arc.style.strokeDasharray = target;
-      }));
-    });
-  }, [signature]);
-
-  return <div className="donut-wrap">
-    <svg className="donut" viewBox="0 0 140 140" role="img" aria-label="投递进展占比">
-      <g transform="rotate(-90 70 70)">{arcs}</g>
-    </svg>
-    <div className="donut-c"><b>{total}</b><span>个投递</span></div>
-  </div>;
-}
-
-/** 抽屉两形态：阅读态只渲染内容与阶段滑块；编辑态才出现输入框与选择菜单（对应原型 dw-foot 的按钮切换）。 */
-type ApplicationDrawer = { mode: 'view'; application: Application } | { mode: 'edit'; application: Application | null };
+/** 投递弹窗共用阅读与编辑状态，进程可在详情的信息行直接切换。 */
+type ApplicationDialog = { mode: 'view'; application: Application } | { mode: 'edit'; application: Application | null };
 
 /** 时间线首条记录由投递数据推导：通过某渠道提交申请。 */
 function TimelineSeed(application: Application, job?: Job): ApplicationTimelineEntry[] {
@@ -215,35 +73,29 @@ function TimelineSeed(application: Application, job?: Job): ApplicationTimelineE
   return [{ d: FormatDay(application.appliedAt), t: `通过 ${job ? ChannelLabel[job.channel] : '未知渠道'} 提交申请` }];
 }
 
-/** 阅读态正文：下一步提示条 + 投递信息键值对 + 流程记录时间线（结构一比一对齐原型 openApp）。 */
-function ApplicationDetailView({ application, job }: { application: Application; job?: Job }) {
-  const urgent = IsUrgent(application);
-  const stageLabel = StageLabel(application.status);
-  const timeline = GetApplicationTimeline(application.id, TimelineSeed(application, job));
-  const fields: Array<[string, string]> = [
-    ['投递时间', FormatDay(application.appliedAt) || '未投递'],
-    ['投递渠道', job ? ChannelLabel[job.channel] : '未知'],
-    ['工作地点', job?.city || '未设置'],
-    ['薪资区间', job?.salary || '面议'],
-    ['当前阶段', stageLabel],
-  ];
+/** 详情只展示已保存的日期和进展，最新记录在前；不从日期补造具体时刻。 */
+function ApplicationDetailView({ application, job, resumeName, busy, onChangeStatus }: {
+  application: Application; job?: Job; resumeName: string; busy: boolean; onChangeStatus: (status: ApplicationStatus) => void;
+}) {
+  const timeline = [...GetApplicationTimeline(application.id, TimelineSeed(application, job))].reverse();
   return <>
-    <div className={`note${urgent ? '' : ' plain'}`}>
-      <Icon name={urgent ? 'clock' : 'info'} size={15} />
-      <span>{application.nextStepAt ? `下一步 ${FormatDay(application.nextStepAt)}` : NextByStatus[application.status]}</span>
-    </div>
-    <div className="sec">
-      <div className="sec-h">投递信息</div>
-      <div className="kv">{fields.map(([label, value]) => <div className="kv-r" key={label}><span>{label}</span><b>{value}</b></div>)}</div>
-    </div>
-    <div className="sec">
-      <div className="sec-h">流程记录</div>
-      <div className="tl">
-        {timeline.length
-          ? timeline.map((entry, index) => <div className="tl-r" key={`${entry.d}-${index}`}><span className="tl-d">{entry.d}</span><span className="tl-t">{entry.t}</span></div>)
-          : <p className="tl-none">暂无流程记录，拖动卡片换阶段后会出现在这里。</p>}
-      </div>
-    </div>
+    <section className="application-detail-summary">
+      <p className="application-detail-company">{job?.company ?? '公司信息不可用'}</p>
+      <h2>{job?.title ?? '岗位已删除'}</h2>
+      <p className="application-detail-next"><Icon name="clock" size={15} />{application.nextStepAt ? `下一步 ${application.nextStepAt}` : NextByStatus[application.status]}</p>
+    </section>
+    <dl className="application-detail-facts">
+      <div><dt><Icon name="calendar-check" size={16} />投递时间</dt><dd>{application.appliedAt || '未设置'}</dd></div>
+      <div><dt><Icon name="applications" size={16} />投递渠道</dt><dd>{job ? ChannelLabel[job.channel] : '未知渠道'}</dd></div>
+      <div><dt><Icon name="resumes" size={16} />使用简历</dt><dd>{resumeName}</dd></div>
+      <div><dt><Icon name="trace" size={16} />进程</dt><dd><Select className="application-detail-stage" ariaLabel="投递进程" disabled={busy} value={application.status} options={BoardColumns.map((column) => ({ value: column.status, label: column.label }))} onChange={(status) => onChangeStatus(status as ApplicationStatus)} /></dd></div>
+    </dl>
+    <section className="application-detail-section"><h3>备注</h3><p className={application.note?.trim() ? 'application-detail-note' : 'detail-empty'}>{application.note?.trim() || '暂无备注'}</p></section>
+    <section className="application-detail-section"><h3>进展记录</h3>
+      {timeline.length ? <ol className="application-detail-timeline">
+        {timeline.map((entry, index) => <li key={`${entry.d}-${index}`}><span className="timeline-date">{entry.d}</span><p>{entry.t}</p></li>)}
+      </ol> : <p className="detail-empty">暂无进展记录</p>}
+    </section>
   </>;
 }
 
@@ -255,53 +107,72 @@ function ApplicationsPage({ onNavigate }: { onNavigate: (page: PageId) => void }
   const upsertApplication = useUpsertApplication({ onConflict: () => ShowNotice('投递已在其他窗口被修改，已刷新为最新版本', "error"), onFailure: () => ShowNotice('投递保存失败，请稍后重试。', "error") });
   const moveApplicationStatus = useMoveApplicationStatus({ onConflict: () => ShowNotice('投递已在其他窗口被修改，已刷新为最新版本', "error"), onFailure: () => ShowNotice('投递状态更新失败，请稍后重试。', "error") });
   const deleteApplication = useDeleteApplication({ onFailure: () => ShowNotice('投递删除失败，请稍后重试。', "error") });
-  const [drawer, SetDrawer] = useState<ApplicationDrawer | null>(null);
+  const [keyword, SetKeyword] = useState('');
+  const [followOnlyToday, SetFollowOnlyToday] = useState(false);
+  const [selectedApplicationId, SetSelectedApplicationId] = useState<string | null>(null);
+  const [today, SetToday] = useState(() => LocalDateKey(new Date()));
+  const followPanelRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => SetToday(LocalDateKey(new Date())), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const [dialog, SetDialog] = useState<ApplicationDialog | null>(null);
   const [form, setForm] = useState<Partial<Application>>({ status: 'applied', note: '' });
   const [deleteTarget, setDeleteTarget] = useState<Application | null>(null);
-  const drawerRef = useRef<HTMLElement>(null);
-  const editingApplication = drawer?.mode === 'edit' ? drawer.application : null;
-  const drawerBusy = upsertApplication.isPending || moveApplicationStatus.isPending || deleteApplication.isPending;
+  const dialogRef = useRef<HTMLElement>(null);
+  const editingApplication = dialog?.mode === 'edit' ? dialog.application : null;
+  const dialogBusy = upsertApplication.isPending || moveApplicationStatus.isPending || deleteApplication.isPending;
   const [validationAttempt, setValidationAttempt] = useState(0);
   const formErrors = GetApplicationFormErrors(form, jobs, resumes);
   const visibleErrors = validationAttempt ? formErrors : {};
   const missingPrerequisites = !jobs.length || !resumes.length;
-  useInvalidFormFeedback(validationAttempt, drawerRef);
+  useInvalidFormFeedback(validationAttempt, dialogRef);
 
-  // 抽屉打开期间 Escape 关闭、初始焦点落在关闭按钮（原型 showDrawer 聚焦 dwClose）。
-  useEffect(() => {
-    if (!drawer) return undefined;
-    const CloseOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !drawerBusy) { event.preventDefault(); SetDrawer(null); }
-    };
-    document.addEventListener('keydown', CloseOnEscape);
-    if (!drawerBusy) drawerRef.current?.focus();
-    return () => document.removeEventListener('keydown', CloseOnEscape);
-  }, [drawer, drawerBusy]);
   const jobsById = useMemo(() => Object.fromEntries(jobs.map((job) => [job.id, job])), [jobs]);
-  const weekLabels = useMemo(WeekLabels, []);
-  const week = useMemo(() => WeekCounts(applications), [applications]);
-  const weekTotal = week.reduce((sum, value) => sum + value, 0);
-  // 看板与圆环同源：只呈现三个投递阶段的记录，其余状态（已收藏/已结束）不做兼容展示。
+  const week = useMemo(() => WeekCounts(applications, today), [applications, today]);
+  // 搜索只筛选看板，不改变上方统计及右侧跟进列表的范围。
   const boardApplications = useMemo(() => applications.filter((application) => Statuses.includes(application.status)), [applications]);
-  const donutSegments = [
-    { cls: 'seg-a', t: '面试', count: boardApplications.filter((application) => application.status === 'interviewing').length },
-    { cls: 'seg-b', t: '笔试', count: boardApplications.filter((application) => application.status === 'written_test').length },
-    { cls: 'seg-c', t: '已投递', count: boardApplications.filter((application) => application.status === 'applied').length },
-  ];
+  const stages = BoardColumns.map((column) => ({
+    ...column,
+    count: boardApplications.filter((application) => application.status === column.status).length,
+  }));
+  const filteredApplications = boardApplications.filter((application) => {
+    const job = jobsById[application.jobId];
+    const text = [job?.company, job?.title, application.note].filter(Boolean).join(' ').toLocaleLowerCase();
+    return text.includes(keyword.trim().toLocaleLowerCase());
+  });
+  const todayApplications = boardApplications.filter((application) => application.nextStepAt === today);
+  const todayInterviewCount = todayApplications.filter((application) => application.status === 'interviewing').length;
+  const todayWrittenCount = todayApplications.filter((application) => application.status === 'written_test').length;
+  const followApplications = boardApplications.filter((application) => followOnlyToday ? application.nextStepAt === today : IsUrgent(application))
+    .sort((left, right) => (left.nextStepAt ?? '').localeCompare(right.nextStepAt ?? ''));
+  const todayOtherCount = todayApplications.length - todayInterviewCount - todayWrittenCount;
+  function ShowToday() {
+    SetFollowOnlyToday(true);
+    requestAnimationFrame(() => {
+      followPanelRef.current?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      followPanelRef.current?.focus({ preventScroll: true });
+    });
+  }
+  function FollowDateLabel(date?: string) {
+    if (!date) return '日期未设置';
+    if (date === today) return '今天';
+    return date < today ? `${FormatDay(date)} 逾期` : FormatDay(date);
+  }
 
-  function OpenNew() { setValidationAttempt(0); setForm({ jobId: jobs[0]?.id, resumeId: resumes[0]?.id, status: 'applied', note: '' }); SetDrawer({ mode: 'edit', application: null }); }
-  function OpenDetail(application: Application) { SetDrawer({ mode: 'view', application }); }
+  function OpenNew() { setValidationAttempt(0); setForm({ jobId: jobs[0]?.id, resumeId: resumes[0]?.id, status: 'applied', note: '' }); SetDialog({ mode: 'edit', application: null }); }
+  function OpenDetail(application: Application) { SetSelectedApplicationId(application.id); SetDialog({ mode: 'view', application }); }
   function StartEditing() {
-    if (drawer?.mode !== 'view') return;
+    if (dialog?.mode !== 'view') return;
     setValidationAttempt(0);
-    setForm(drawer.application);
-    SetDrawer({ mode: 'edit', application: drawer.application });
+    setForm(dialog.application);
+    SetDialog({ mode: 'edit', application: dialog.application });
   }
   /** 取消编辑：从详情进入的回到阅读态（丢弃草稿），新建的直接关闭抽屉。 */
   function CancelEditing() {
-    if (drawer?.mode !== 'edit') return;
-    if (drawer.application) SetDrawer({ mode: 'view', application: drawer.application });
-    else SetDrawer(null);
+    if (dialog?.mode !== 'edit') return;
+    if (dialog.application) SetDialog({ mode: 'view', application: dialog.application });
+    else SetDialog(null);
   }
   async function SaveApplication() {
     if (upsertApplication.isPending) return;
@@ -321,14 +192,14 @@ function ApplicationsPage({ onNavigate }: { onNavigate: (page: PageId) => void }
       } else {
         await upsertApplication.mutateAsync({ application: { id: CreateEntityId('application'), jobId, resumeId, status, note: form.note ?? '', appliedAt: form.appliedAt, nextStepAt: form.nextStepAt } as Application });
       }
-      SetDrawer(null); ShowNotice(editingApplication ? '投递记录已更新' : '已新增投递记录', 'success');
+      SetDialog(null); ShowNotice(editingApplication ? '投递记录已更新' : '已新增投递记录', 'success');
     } catch { /* mutation 已提示失败或冲突，保留当前表单与未提交的时间线。 */ }
   }
   async function ConfirmDeleteApplication() {
     if (!deleteTarget || deleteApplication.isPending) return;
     try {
       await deleteApplication.mutateAsync({ id: deleteTarget.id });
-      setDeleteTarget(null); SetDrawer(null); ShowNotice('投递记录已删除', 'success');
+      setDeleteTarget(null); SetDialog(null); ShowNotice('投递记录已删除', 'success');
     } catch { /* 删除失败保留确认窗口，提示由 mutation 统一处理。 */ }
   }
 
@@ -356,14 +227,14 @@ function ApplicationsPage({ onNavigate }: { onNavigate: (page: PageId) => void }
     event.currentTarget.classList.remove('over');
     MoveApplication(event.dataTransfer.getData('text/plain'), column);
   }
-  /** 拖拽/滑块换阶段：拖回原列忽略；时间线只记在前端会话内。 */
+  /** 看板和弹窗的进程选择共用写入；成功后同步详情快照，让时间线原位更新。 */
   async function MoveApplication(id: string, column: (typeof BoardColumns)[number]) {
     const application = applications.find((item) => item.id === id);
     if (!application || application.status === column.status || moveApplicationStatus.isPending) return;
     try {
-      await moveApplicationStatus.mutateAsync({ id: application.id, status: column.status, expectedRevision: application.revision });
+      const result = await moveApplicationStatus.mutateAsync({ id: application.id, status: column.status, expectedRevision: application.revision });
       AppendApplicationTimeline(application.id, TimelineSeed(application, jobsById[application.jobId]), `移到「${column.label}」`);
-      SetDrawer((current) => current?.application?.id === application.id ? null : current);
+      SetDialog((current) => current?.mode === 'view' && current.application.id === application.id ? { ...current, application: { ...current.application, status: column.status, revision: result.revision } } : current);
       ShowNotice(`${jobsById[application.jobId]?.company ?? '投递'} 已移到「${column.label}」`, 'success');
     } catch { /* 阶段变更失败不记录成功时间线，保留原阶段。 */ }
   }
@@ -371,87 +242,99 @@ function ApplicationsPage({ onNavigate }: { onNavigate: (page: PageId) => void }
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); OpenDetail(application); }
   }
 
-  const drawerApplication = drawer?.application ?? null;
-  const drawerJob = drawerApplication ? jobsById[drawerApplication.jobId] : drawer?.mode === 'edit' && form.jobId ? jobsById[form.jobId] : undefined;
-  const drawerStageLabel = drawerApplication ? StageLabel(drawerApplication.status) : '';
-  const drawerTitle = drawer ? drawerJob?.company ?? (drawer.mode === 'edit' && !drawer.application ? '新建投递' : '投递详情') : '';
+  const detailApplication = dialog?.application ?? null;
+  const dialogJob = detailApplication ? jobsById[detailApplication.jobId] : dialog?.mode === 'edit' && form.jobId ? jobsById[form.jobId] : undefined;
 
   return <div className="standard-page applications-page">
     <div className="app-view">
       <div className="view-h">
         <h1>投递记录</h1>
-        <div className="vh-act"><button className="btn-accent" type="button" onClick={OpenNew}><Icon name="plus" size={14} />添加投递</button></div>
+        <div className="vh-act">
+          <div className="app-search"><SearchInput leadingIconSize={18} value={keyword} onValueChange={SetKeyword} placeholder="搜索企业、岗位或备注" aria-label="搜索投递记录" /></div>
+          <button className="btn-accent" type="button" onClick={OpenNew}><Icon name="plus" size={18} />添加投递</button>
+        </div>
       </div>
-      <div className="dash">
-        <section className="panel">
-          <div className="panel-h">
-            <div><div className="panel-t">最近七日投递</div><div className="panel-s">按提交日期统计</div></div>
-            <div className="panel-num"><b>{weekTotal}</b><span>份</span></div>
+      <section className="overview" aria-label="投递统计">
+        <WeekTrend days={week} metric="投递" icon="send" unit="份" />
+        <Breakdown title="当前进展" icon="applications" segments={stages} caption="进行中" />
+        <ActionCard title="今日待跟进" kind="calendar" count={todayApplications.length} unit="项"
+          detail={todayApplications.length ? [
+            todayInterviewCount && `面试 ${todayInterviewCount}`,
+            todayWrittenCount && `笔试 ${todayWrittenCount}`,
+            todayOtherCount && `其他 ${todayOtherCount}`,
+          ].filter(Boolean).join(' · ') : '今天暂无安排'}
+          action="查看安排" onClick={ShowToday} />
+      </section>
+
+      <div className="app-workspace" tabIndex={0} role="region" aria-label="投递看板与待跟进事项">
+        <div className="pipe" role="group" aria-label="投递阶段看板">
+          {BoardColumns.map((column) => {
+            const items = filteredApplications.filter((application) => application.status === column.status)
+              .sort((left, right) => (right.appliedAt ?? '').localeCompare(left.appliedAt ?? ''));
+            return <section className={`col is-${column.status}`} key={column.id} aria-label={column.label}>
+              <header className="col-h"><span className="app-stage-dot" aria-hidden="true" /><h2 className="col-t">{column.label}</h2><span className="col-n">{items.length}</span></header>
+              <div className="col-body" tabIndex={0} role="region" aria-label={`${column.label}投递记录`} data-drop={column.id} onDragOver={HandleZoneDragOver} onDragLeave={HandleZoneDragLeave} onDrop={(event) => HandleZoneDrop(event, column)}>
+                {items.length ? items.map((application) => {
+                  const job = jobsById[application.jobId];
+                  const isToday = application.nextStepAt === today;
+                  return <article className={`acard${isToday ? ' is-today' : ''}${selectedApplicationId === application.id ? ' is-selected' : ''}`} key={application.id} draggable data-application={application.id} tabIndex={0} role="button"
+                    aria-label={`${job?.company ?? '未知企业'}，${job?.title ?? '已删除岗位'}，点击查看详情`}
+                    onDragStart={(event) => HandleCardDragStart(event, application)} onDragEnd={HandleCardDragEnd}
+                    onClick={() => OpenDetail(application)} onKeyDown={(event) => HandleCardKeyDown(event, application)}>
+                    <div className="ac-top">
+                      <span className="ac-co" title={job?.company ?? '未知企业'}>{job?.company ?? '未知企业'}</span>
+                      {application.nextStepAt && <time className="ac-next" dateTime={application.nextStepAt} title={`下一步 ${application.nextStepAt}`}>
+                        <Icon name="calendar-check" size={14} />{FollowDateLabel(application.nextStepAt)}
+                      </time>}
+                    </div>
+                    <h3 className="ac-role" title={job?.title ?? '已删除岗位'}>{job?.title ?? '已删除岗位'}</h3>
+                    <p className="ac-meta">{application.appliedAt ? <>{FormatDay(application.appliedAt)}<span> 投递</span></> : '日期未记录'} · {job ? ChannelLabel[job.channel] : '渠道未知'}</p>
+                  </article>;
+                }) : <p className="col-empty">{keyword.trim() ? '没有匹配的投递' : boardApplications.length ? '可将投递卡片拖到这里' : column.empty}</p>}
+              </div>
+            </section>;
+          })}
+        </div>
+
+        <aside className="app-follow-panel" aria-label="需要你跟进" tabIndex={-1} ref={followPanelRef}>
+          <header className="app-follow-head">
+            <h2>{followOnlyToday ? '今日安排' : '近期跟进'}</h2>
+            <button className="app-follow-toggle" type="button" aria-pressed={followOnlyToday} onClick={() => SetFollowOnlyToday((current) => !current)}>
+              <Icon name="calendar-check" size={16} />只看今天
+            </button>
+          </header>
+          <div className="app-follow-items" key={followOnlyToday ? 'today' : 'upcoming'}>
+            {followApplications.length ? followApplications.map((application) => {
+              const job = jobsById[application.jobId];
+              const title = `${job?.company ?? '未知企业'} · ${job?.title ?? '已删除岗位'}`;
+              return <button className={`app-follow-item is-${application.status}`} type="button" key={application.id} onClick={() => OpenDetail(application)}>
+                <span className="follow-icon"><Icon name={application.status === 'interviewing' ? 'user' : application.status === 'written_test' ? 'clipboard-text' : 'send'} size={17} /></span>
+                <span className="app-follow-text" title={title}>
+                  <small>{FollowDateLabel(application.nextStepAt)} · {StageLabel(application.status)}</small>
+                  <strong>{title}</strong>
+                </span>
+                <Icon name="chevron-right" size={16} />
+              </button>;
+            }) : <p className="app-follow-empty">{followOnlyToday ? '今天暂无待跟进事项' : '暂无临近跟进事项'}<span>在投递详情中设置下一步日期后，会显示在这里。</span></p>}
           </div>
-          <WeekChart key={week.join(',')} week={week} labels={weekLabels} />
-        </section>
-        <section className="panel">
-          <div className="panel-h">
-            <div><div className="panel-t">当前进展</div><div className="panel-s">共 {boardApplications.length} 个在流程中</div></div>
-          </div>
-          <ProgressDonut key={donutSegments.map((segment) => segment.count).join(',')} segments={donutSegments} total={boardApplications.length} />
-          <div className="legend">
-            {donutSegments.map((segment) => <div className="lg-r" key={segment.cls}>
-              <span className={`lg-swatch ${segment.cls.replace('seg-', 'sw-')}`}></span>
-              <span className="lg-t">{segment.t}</span>
-              <span className="lg-n"><b>{segment.count}</b> 个 · {Math.round((segment.count / (boardApplications.length || 1)) * 100)}%</span>
-            </div>)}
-          </div>
-        </section>
-      </div>
-      <div className="pipe">
-        {BoardColumns.map((column) => {
-          const items = boardApplications.filter((application) => application.status === column.status)
-            .sort((left, right) => (right.nextStepAt ?? right.appliedAt ?? '').localeCompare(left.nextStepAt ?? left.appliedAt ?? ''));
-          return <section className="col" key={column.id} aria-label={column.label}>
-            <div className="col-h"><span className="col-t">{column.label}</span><span className="col-n">{items.length}</span></div>
-            <div className="col-body" data-drop={column.id} onDragOver={HandleZoneDragOver} onDragLeave={HandleZoneDragLeave} onDrop={(event) => HandleZoneDrop(event, column)}>
-              {items.length ? items.map((application) => {
-                const job = jobsById[application.jobId];
-                const urgent = IsUrgent(application);
-                return <article className="acard" key={application.id} draggable data-application={application.id} tabIndex={0} role="button"
-                  aria-label={`${job?.company ?? '未知企业'}，${job?.title ?? '已删除岗位'}，点击查看详情`}
-                  onDragStart={(event) => HandleCardDragStart(event, application)} onDragEnd={HandleCardDragEnd}
-                  onClick={() => OpenDetail(application)} onKeyDown={(event) => HandleCardKeyDown(event, application)}>
-                  <div className="ac-top">
-                    <span className="ac-co">{job?.company ?? '未知企业'}</span>
-                    {urgent && <span className="ac-flag" role="img" aria-label="有临近的时间节点"><Icon name="clock" size={13} /></span>}
-                  </div>
-                  <div className="ac-role">{job?.title ?? '已删除岗位'}</div>
-                  <div className="ac-meta">{application.appliedAt ? `${FormatDay(application.appliedAt)} 投递` : '未投递'} · {job ? ChannelLabel[job.channel] : '渠道未知'}</div>
-                  <div className={`ac-next${urgent ? ' urgent' : ''}`}>{application.nextStepAt ? `下一步 ${FormatDay(application.nextStepAt)}` : NextByStatus[application.status]}</div>
-                </article>;
-              }) : <div className="col-empty">把卡片拖到这里</div>}
-            </div>
-          </section>;
-        })}
+          <section className="app-preparation"><h3><Icon name="clipboard-text" size={18} />面试前检查</h3><p>核对简历、面试链接和时间<br />回顾项目经历与关键结论</p></section>
+        </aside>
       </div>
     </div>
-    {/* 抽屉经 portal 挂到 body：玻璃背景等祖先带动画/滤镜时 fixed 会退化为相对祖先定位，
-        脱离该子树后，由共用容器将抽屉及外部点击关闭区域限制在顶部栏下方。 */}
-    {drawer && createPortal(<div className="dw-layer" role="presentation">
-      <div className="dw-scrim" onClick={() => { if (!drawerBusy) SetDrawer(null); }} />
-      <aside className="dw-drawer" role="dialog" aria-modal="true" aria-labelledby="application-drawer-title" tabIndex={-1} ref={drawerRef}>
-        <div className="dw-head">
-          <div className="dw-head-main">
-            <div className="dw-title" id="application-drawer-title">{drawerTitle}</div>
-            <div className="dw-meta">
-              {drawer.mode === 'view'
-                ? <><span>{drawerJob?.title ?? '已删除岗位'}</span><span>当前在「{drawerStageLabel}」</span></>
-                : <span>{drawer.application ? '修改后尚未保存' : '尚未保存'}</span>}
-            </div>
-          </div>
-          <button className="icon-btn" type="button" disabled={drawerBusy} aria-label="关闭详情" title="关闭详情" autoFocus onClick={() => SetDrawer(null)}><Icon name="close" size={16} /></button>
-        </div>
-        <div className="dw-body">
-          {drawer.mode === 'view'
-            ? <ApplicationDetailView application={drawer.application} job={drawerJob ?? undefined} />
-            : <div className="drawer-form" inert={upsertApplication.isPending}>
+    {dialog && <Modal open variant="dialog" className="details-dialog application-details-dialog" dialogRef={dialogRef} closeDisabled={dialogBusy}
+      title={dialog.mode === 'view' ? '投递详情' : dialog.application ? '编辑投递记录' : '添加投递记录'} onClose={() => SetDialog(null)}
+      footer={dialog.mode === 'view' ? <>
+        <DialogButton className="detail-close" disabled={dialogBusy} onClick={() => SetDialog(null)}>关闭详情</DialogButton>
+        <DialogButton className="is-danger" disabled={dialogBusy} onClick={() => setDeleteTarget(dialog.application)}><Icon name="delete" size={14} />删除</DialogButton>
+        <DialogButton tone="accent" disabled={dialogBusy} onClick={StartEditing}><Icon name="pencil-simple" size={14} />编辑记录</DialogButton>
+      </> : <>
+        {dialog.application && <DialogButton className="is-danger detail-delete" disabled={dialogBusy} onClick={() => setDeleteTarget(dialog.application)}><Icon name="delete" size={14} />删除</DialogButton>}
+        <DialogButton disabled={dialogBusy} onClick={CancelEditing}>取消</DialogButton>
+        <DialogButton tone="accent" disabled={dialogBusy || missingPrerequisites} onClick={() => void SaveApplication()}><Icon name="check-circle" size={14} />{upsertApplication.isPending ? '保存中…' : '保存记录'}</DialogButton>
+      </>}>
+          {dialog.mode === 'view'
+            ? <ApplicationDetailView application={dialog.application} job={dialogJob} resumeName={dialog.application.resumeId ? resumes.find((resume) => resume.id === dialog.application.resumeId)?.name ?? '简历不可用' : '未关联'} busy={dialogBusy} onChangeStatus={(status) => { const column = BoardColumns.find((item) => item.status === status); if (column) void MoveApplication(dialog.application.id, column); }} />
+            : <div className="drawer-form detail-form" inert={dialogBusy}>
               {missingPrerequisites && <div className="form-prerequisites" role="status">
                 <p>保存投递记录前，需要先准备岗位和简历。</p>
                 <div>{!jobs.length && <button className="ghost-btn" type="button" onClick={() => onNavigate('jobs')}>去岗位库添加</button>}{!resumes.length && <button className="ghost-btn" type="button" onClick={() => onNavigate('resumes')}>去创建简历</button>}</div>
@@ -463,23 +346,7 @@ function ApplicationsPage({ onNavigate }: { onNavigate: (page: PageId) => void }
               <FormField label="下一步日期"><input type="date" value={form.nextStepAt ?? ''} onChange={(event) => setForm({ ...form, nextStepAt: event.target.value })} /></FormField>
               <FormField label="备注"><textarea rows={4} value={form.note ?? ''} onChange={(event) => setForm({ ...form, note: event.target.value })} /></FormField>
             </div>}
-        </div>
-        <div className="dw-foot">
-          {drawer.mode === 'view' ? <>
-            <button className="ghost-btn is-danger" type="button" disabled={drawerBusy} onClick={() => setDeleteTarget(drawer.application)}><Icon name="delete" size={14} />删除</button>
-            <button className="ghost-btn" type="button" disabled={drawerBusy} onClick={StartEditing}><Icon name="pencil-simple" size={14} />编辑</button>
-            <span className="foot-label">移动到</span>
-            <div className="stage-seg" role="group" aria-label="移动到其他阶段">
-              {BoardColumns.map((column) => <button key={column.id} type="button" disabled={moveApplicationStatus.isPending} className={`seg-i${drawer.application.status === column.status ? ' sel' : ''}`} onClick={() => void MoveApplication(drawer.application.id, column)}>{column.label}</button>)}
-            </div>
-          </> : <>
-            {drawer.application && <button className="ghost-btn is-danger" type="button" disabled={upsertApplication.isPending} onClick={() => setDeleteTarget(drawer.application)}><Icon name="delete" size={14} />删除</button>}
-            <button className="ghost-btn" type="button" disabled={drawerBusy} onClick={CancelEditing}>取消</button>
-            <button className="btn-accent" type="button" disabled={upsertApplication.isPending || missingPrerequisites} onClick={() => void SaveApplication()}><Icon name="check-circle" size={14} />{upsertApplication.isPending ? '保存中…' : '保存记录'}</button>
-          </>}
-        </div>
-      </aside>
-    </div>, document.body)}
+    </Modal>}
     <Modal
       open={Boolean(deleteTarget)}
       title="删除这条投递记录？"

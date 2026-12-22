@@ -73,6 +73,9 @@
 .ph-x::before { content: "\e4f6"; }
 .ph-paper-plane-right::before { content: "\e396"; }
 .ph-map-pin::before { content: "\e316"; }
+.ph-graduation-cap::before { content: "\e62c"; }
+.ph-building-office::before { content: "\e100"; }
+.ph-arrow-square-out::before { content: "\e5de"; }
 .ph-arrow-right::before { content: "\e06c"; }
 .ph-warning::before { content: "\e4e0"; }
 .ph-arrows-clockwise::before { content: "\e094"; }
@@ -110,6 +113,7 @@
 .ph-robot::before { content: "\e762"; }
 .ph-lightning::before { content: "\e2de"; }
 /* 场景（工作） */
+.ph-bookmark::before { content: "\e0e8"; }
 .ph-briefcase::before { content: "\e0ee"; }
 /* 对话轨迹（原型一比一）：搜索 / 角色筛选 / 角色图标 / 创建时间 / 模型 */
 .ph-clock::before { content: "\e19a"; }

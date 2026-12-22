@@ -4,8 +4,9 @@ import { useUiStore } from './UiStore';
 import { useConversations, useRenameConversation, useSetConversationArchived, useSetConversationPinned } from '../features/conversation/api/conversationQueries';
 import { GetAgentSessionScenes } from '../features/assistant/api/agentQueries';
 import { useSettingsStore } from '../features/settings/api/settingsQueries';
-import type { Conversation, PageId, WorkspaceMode } from '../types/domain';
+import type { Conversation, PageId } from '../types/domain';
 import { DialogButton, Modal } from '../shared/components/UI';
+import { SearchInput } from '../shared/components/SearchInput';
 import { Icon } from '../shared/components/Icon';
 import { BuildConversationHistory, ExtendProjectConversationOrder } from '../features/conversation/conversationHistory';
 import { IsDesktopAgentAvailable } from '../features/assistant/api/agentQueries';
@@ -18,8 +19,22 @@ import type { SettingTab } from '../features/settings/pages/SettingsPage';
 import { AppUpdateNotice } from '../features/updates/AppUpdateNotice';
 
 const MinContentWidth = 800;
-// 展开导航 268px 加常规页面 800px；按应用整体宽度判断，避免折叠本身反复触发阈值。
-const SidebarAutoCollapseWidth = 1068;
+const SidebarMin = 200;
+const SidebarSnapClosed = 160;
+const SidebarSnapOpen = 180;
+const SidebarDefault = 240;
+const SidebarMax = 400;
+const SidebarWidthKey = 'avery-sidebar-width';
+const WorkspaceInsets = 32;
+
+function LoadSidebarWidth() {
+  try {
+    const width = Number(localStorage.getItem(SidebarWidthKey));
+    if (width >= SidebarMin && width <= SidebarMax) return width;
+  } catch { /* 存储不可用时保留本次会话的调整。 */ }
+  return SidebarDefault;
+}
+
 const SidebarHoverCloseDelay = 180;
 const UserMenuWidth = 332;
 const UserMenuViewportPadding = 12;
@@ -80,21 +95,49 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
   const { settings, setSettings, saveSettingsNow } = useSettingsStore();
   // 开发者页是带独立侧栏的顶级页面：面包屑、Ctrl K 与导航指示器都要读取评测域的共享状态。
   const { projects: evalProjects, selectedProject: selectedEvalProject, SelectProject: SelectEvalProject, view: developerView, OpenCreate: OpenCreateEval } = useDeveloperConsole();
-  const { activeConversationId, setActiveConversationId, resumePanelOpen, setResumePanelOpen, assistantView, setAssistantView, ShowNotice, workspaceMode, setWorkspaceMode } = useUiStore();
+  const { activeConversationId, setActiveConversationId, resumePanelOpen, setResumePanelOpen, assistantView, setAssistantView, ShowNotice } = useUiStore();
   const activeConversation = conversations.find((item) => item.id === activeConversationId);
 
   const [manuallyCollapsed, SetCollapsed] = useState(false);
-  const [autoCollapsed, SetAutoCollapsed] = useState(() => window.innerWidth < SidebarAutoCollapseWidth);
+  const [shellWidth, SetShellWidth] = useState(window.innerWidth);
+  const [preferredWidth, SetPreferredWidth] = useState(LoadSidebarWidth);
   const [sidebarPreview, SetSidebarPreview] = useState(false);
+  const [resizing, SetResizing] = useState(false);
+  const drag = useRef<{ id: number; start: number; width: number; preferred: number } | null>(null);
+  const available = shellWidth - MinContentWidth - WorkspaceInsets;
+  const autoCollapsed = available < SidebarMin;
+  const maxWidth = autoCollapsed ? SidebarMax : Math.min(SidebarMax, available);
+  const sidebarWidth = Math.min(maxWidth, preferredWidth);
   const collapsed = manuallyCollapsed || autoCollapsed;
   const sidebarFloating = collapsed && sidebarPreview;
+  const toggleLabel = sidebarFloating && !autoCollapsed ? '固定侧栏' : collapsed ? '展开侧栏' : '收起侧栏';
+  useEffect(() => {
+    if (autoCollapsed) {
+      drag.current = null;
+      SetResizing(false);
+    }
+  }, [autoCollapsed]);
+
+  useEffect(() => {
+    if (resizing) return;
+    try { localStorage.setItem(SidebarWidthKey, String(preferredWidth)); } catch { /* 仍可在当前会话调整。 */ }
+  }, [preferredWidth, resizing]);
+
+  function ResizeSidebar(width: number) {
+    SetSidebarPreview(false);
+    const snap = width < SidebarSnapClosed;
+    SetCollapsed(snap);
+    if (!snap) SetPreferredWidth(Math.max(SidebarMin, Math.min(maxWidth, width)));
+    else if (drag.current) SetPreferredWidth(drag.current.preferred);
+  }
+
   const sidebarContentCollapsed = collapsed && !sidebarFloating;
-  const modeToggleLabel = workspaceMode === 'chat' ? '当前为聊天模式，切换到工作模式' : '当前为工作模式，切换到聊天模式';
   const [theme, SetTheme] = useState<ThemeMode>(() => (localStorage.getItem('avery-theme') === 'dark' ? 'dark' : 'light'));
   const [showCrumbMenu, SetShowCrumbMenu] = useState(false);
   const [userMenuPosition, SetUserMenuPosition] = useState<{ left: number; bottom: number } | null>(null);
   const userMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [rowMenu, SetRowMenu] = useState<RowMenuPosition | null>(null);
+  const rowMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [renamingConversationId, SetRenamingConversationId] = useState<string | null>(null);
   const [renamingSectionId, SetRenamingSectionId] = useState<string | null>(null);
   const [renameTitle, SetRenameTitle] = useState('');
@@ -114,8 +157,6 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
     return () => { cancelled = true; };
   }, [hasLegacyConversations, conversationIdsKey]);
   const SceneOf = (item: Conversation) => ((item.scenarioId ?? legacyScenes[item.id]) === 'application' ? '工作' : '聊天');
-  // 模式只影响展示与新建对话；当前已打开的会话仍按创建时冻结的场景继续。
-  const modeConversations = conversations.filter((item) => (SceneOf(item) === '工作' ? 'work' : 'chat') === workspaceMode);
 
   // 项目空间分组的本机展示偏好：别名与已移除分组。
   const [groupAliases, SetGroupAliases] = useState<Record<string, string>>(() => LoadLocalMap(GroupAliasesKey));
@@ -138,7 +179,6 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
 
   const appShellRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
-  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   const sidebarCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navRef = useRef<HTMLElement>(null);
   const navIndicatorRef = useRef<HTMLDivElement>(null);
@@ -151,7 +191,7 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
     const shell = appShellRef.current;
     if (!shell) return;
     const UpdateWidth = () => {
-      if (shell.clientWidth > 0) SetAutoCollapsed(shell.clientWidth < SidebarAutoCollapseWidth);
+      if (shell.clientWidth > 0) SetShellWidth(shell.clientWidth);
     };
     UpdateWidth();
     const observer = new ResizeObserver(UpdateWidth);
@@ -166,7 +206,7 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
 
   function RevealSidebar() {
     CancelSidebarClose();
-    if (collapsed) SetSidebarPreview(true);
+    if (collapsed && !drag.current) SetSidebarPreview(true);
   }
 
   function ScheduleSidebarClose() {
@@ -174,14 +214,14 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
     // 顶栏按钮到导航之间允许短暂跨越；鼠标或键盘仍在导航内时不关闭。
     sidebarCloseTimerRef.current = setTimeout(() => {
       sidebarCloseTimerRef.current = null;
-      if (sidebarRef.current?.matches(':hover') || sidebarToggleRef.current?.matches(':hover')) return;
+      if (sidebarRef.current?.matches(':hover') || sidebarRef.current?.querySelector(':focus-visible') || appShellRef.current?.querySelector('.sb-toggle:is(:hover,:focus-visible)')) return;
       SetSidebarPreview(false);
     }, SidebarHoverCloseDelay);
   }
 
   function ToggleSidebar() {
     CancelSidebarClose();
-    if (autoCollapsed) SetSidebarPreview((value) => !value);
+    if (autoCollapsed) SetSidebarPreview(true);
     else { SetCollapsed((value) => !value); SetSidebarPreview(false); }
   }
 
@@ -191,7 +231,7 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
     const FollowPointer = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      if (sidebarRef.current?.contains(target) || sidebarToggleRef.current?.contains(target) || target.closest('[data-floating-menu]')) CancelSidebarClose();
+      if (sidebarRef.current?.contains(target) || target.closest('[data-floating-menu],.sb-toggle,.sb-resize')) CancelSidebarClose();
       else ScheduleSidebarClose();
     };
     const CloseOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') SetSidebarPreview(false); };
@@ -231,12 +271,12 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
   // 求职入口按流程排列；对话通过新建入口与历史记录进入。
   // 开发者工具不走侧栏导航，
   // 入口在账户菜单（对应原型 umDeveloper），且仅在开启开发者模式后出现。
-  const navRouteOrder: PageId[] = ['profiles', 'resumes', 'jobs', 'applications'];
+  const navRouteOrder: PageId[] = ['profiles', 'resumes', 'jobs', 'applications', 'automation'];
   const navRoutes = navRouteOrder.flatMap((id) => {
     const route = MainRoutes.find((item) => item.id === id);
     return route ? [route] : [];
   });
-  const { recent: liveConversations, visible: visibleConversations, groups: conversationGroups } = BuildConversationHistory(modeConversations, projectOrder, groupAliases, removedGroups, searchQuery);
+  const { recent: liveConversations, visible: visibleConversations, groups: conversationGroups } = BuildConversationHistory(conversations, projectOrder, groupAliases, removedGroups, searchQuery);
   const searchKeyword = searchQuery.trim().toLowerCase();
   const historySectionState = searchKeyword ? searchCollapsedSections : collapsedHistorySections;
   const crumbLeaf = page === 'assistant' ? (activeConversation?.title ?? '新对话') : MainRoutes.find((route) => route.id === page)?.label ?? '';
@@ -266,7 +306,10 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
   useEffect(() => {
     if (!anyMenuOpen) return undefined;
     const CloseOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { SetShowCrumbMenu(false); SetUserMenuPosition(null); SetRowMenu(null); SetGroupMenu(null); }
+      if (event.key === 'Escape') {
+        if (appShellRef.current?.querySelector('.ti-menu')) rowMenuTriggerRef.current?.focus();
+        SetShowCrumbMenu(false); SetUserMenuPosition(null); SetRowMenu(null); SetGroupMenu(null);
+      }
     };
     const CloseOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target as Element | null;
@@ -319,10 +362,6 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
     // 仅切换到未保存草稿；首次发送时由助手页创建实际会话，避免空会话进入历史列表。
     setActiveConversationId(null);
     onNavigate('assistant');
-  }
-
-  function ChangeWorkspaceMode(next: WorkspaceMode) {
-    if (next !== workspaceMode) setWorkspaceMode(next);
   }
 
   function HandleToggleTrace() {
@@ -422,8 +461,9 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
     }
   }
 
-  /** 打开会话行"更多"菜单：菜单宽 186px，贴按钮右缘展开，空间不足时向上翻。 */
+  /** 会话右键菜单保留重命名入口；定位沿用行右缘，键盘打开后可直接选择操作。 */
   function OpenRowMenu(conversationId: string, sectionId: string, trigger: HTMLButtonElement) {
+    rowMenuTriggerRef.current = trigger;
     const rect = trigger.getBoundingClientRect();
     const width = 186;
     const estimatedHeight = 150;
@@ -432,6 +472,7 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
     let top = rect.bottom + 6;
     if (top + estimatedHeight > window.innerHeight - 10) top = rect.top - estimatedHeight;
     SetRowMenu({ conversationId, sectionId, left: Math.round(left), top: Math.round(Math.max(8, top)) });
+    requestAnimationFrame(() => appShellRef.current?.querySelector<HTMLButtonElement>('.ti-menu button')?.focus());
   }
   /** 打开项目空间分组"更多"菜单：与行菜单同款定位（宽 186px、贴按钮右缘、空间不足向上翻）。 */
   function OpenGroupMenu(projectId: string, name: string, count: number, trigger: HTMLButtonElement) {
@@ -507,11 +548,13 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
         if (event.key === 'Enter') { event.preventDefault(); CommitConversationRename(); }
         else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); renamingConversationIdRef.current = null; SetRenamingConversationId(null); }
       }} onBlur={CommitConversationRename} /> : <>
-        <button className={`thread-item ${item.pinned ? 'pinned' : ''} ${isCurrent ? 'active' : ''}`} type="button" title={item.title} onClick={() => { setActiveConversationId(item.id); onNavigate('assistant'); }}>
+        <button className={`thread-item ${item.pinned ? 'pinned' : ''} ${isCurrent ? 'active' : ''}`} type="button" aria-current={isCurrent ? 'page' : undefined} title={item.title} onClick={() => { setActiveConversationId(item.id); onNavigate('assistant'); }} onContextMenu={(event) => { event.preventDefault(); OpenRowMenu(item.id, sectionId, event.currentTarget); }} onKeyDown={(event) => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); OpenRowMenu(item.id, sectionId, event.currentTarget); } }}>
           <span className="ti-body"><span className="ti-title">{item.title}</span></span>
         </button>
-        <button className="ti-pin-button" type="button" aria-pressed={Boolean(item.pinned)} aria-label={item.pinned ? '取消置顶' : '置顶对话'} title={item.pinned ? '取消置顶' : '置顶对话'} disabled={pinConversation.isPending} onClick={() => HandleToggleConversationPin(item.id)}><Icon name="pin" size={14} weight={item.pinned ? 'fill' : 'regular'} /></button>
-        <button className="ti-more" type="button" data-menu-trigger="row" aria-haspopup="menu" aria-expanded={rowMenu?.conversationId === item.id && rowMenu.sectionId === sectionId} aria-label="更多操作" title="更多操作" onClick={(event) => OpenRowMenu(item.id, sectionId, event.currentTarget)}><Icon name="more" size={14} /></button>
+        <span className="ti-actions" role="group" aria-label="对话快捷操作">
+          <button className="ti-action ti-pin-button" type="button" aria-pressed={Boolean(item.pinned)} aria-label={item.pinned ? '取消置顶' : '置顶对话'} title={item.pinned ? '取消置顶' : '置顶对话'} disabled={pinConversation.isPending} onClick={() => HandleToggleConversationPin(item.id)}><Icon name="pin" size={14} weight={item.pinned ? 'fill' : 'regular'} /></button>
+          <button className="ti-action ti-archive-button" type="button" aria-label="归档对话" title="归档对话" disabled={archiveConversation.isPending} onClick={() => { SetRowMenu(null); SetArchiveTarget({ id: item.id, title: item.title }); }}><Icon name="archive" size={14} /></button>
+        </span>
       </>}
     </div>;
   }
@@ -540,15 +583,17 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
   const conversationToolbar = <div className="assistant-toolbar" role="group" aria-label="对话视图操作">
     <div className="crumb assistant-toolbar-title">{RenderConversationMenu()}</div>
     <div className="assistant-toolbar-actions">
-      <button className="tb-txt-btn" type="button" title={assistantView === 'trace' ? '切换至对话' : '切换至轨迹'} onClick={HandleToggleTrace}><Icon name={assistantView === 'trace' ? 'assistant' : 'trace'} size={14} /><span>{assistantView === 'trace' ? '对话' : '轨迹'}</span></button>
+      <button className="icon-btn" type="button" aria-label={assistantView === 'trace' ? '切换至对话' : '切换至轨迹'} title={assistantView === 'trace' ? '切换至对话' : '切换至轨迹'} onClick={HandleToggleTrace}><Icon name={assistantView === 'trace' ? 'assistant' : 'trace'} size={14} /></button>
       {!resumePanelOpen && <button className="icon-btn flip" type="button" aria-expanded={false} aria-controls="assistant-resource-panel" aria-label="展开右侧边栏" title="展开右侧边栏" onClick={HandleResumePanel}><Icon name="sidebar-expand" size={17} /></button>}
     </div>
   </div>;
 
-  return <div ref={appShellRef} inert={inert} className={`app-shell ${collapsed ? 'is-collapsed' : ''}${sidebarFloating ? ' is-sidebar-floating' : ''}`} style={{ '--main-content-min-width': `${minimumContentWidth}px` } as CSSProperties}>
+  return <div ref={appShellRef} inert={inert} className={`app-shell ${collapsed ? 'is-collapsed' : ''}${sidebarFloating ? ' is-sidebar-floating' : ''}${resizing ? ' is-resizing' : ''}`} style={{ '--sidebar-expanded-width': `${sidebarWidth}px`, '--main-content-min-width': `${minimumContentWidth}px` } as CSSProperties}>
     <header className="topbar">
       <div className="tb-group">
-        <button ref={sidebarToggleRef} className="icon-btn" type="button" aria-label={collapsed ? '展开侧栏' : '收起侧栏'} aria-pressed={!collapsed} aria-expanded={!sidebarContentCollapsed} aria-controls="app-sidebar" title={collapsed ? '展开侧栏' : '收起侧栏'} onPointerEnter={(event) => { if (event.pointerType !== 'touch') RevealSidebar(); }} onPointerLeave={ScheduleSidebarClose} onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) RevealSidebar(); }} onBlur={ScheduleSidebarClose} onClick={ToggleSidebar}><Icon name="sidebar-expand" size={17} /></button>
+        <button className="icon-btn sb-toggle" type="button" aria-label={toggleLabel} aria-expanded={!sidebarContentCollapsed} aria-controls="app-sidebar" title={collapsed ? undefined : toggleLabel} onPointerEnter={(event) => { if (event.pointerType === 'mouse') RevealSidebar(); }} onPointerLeave={ScheduleSidebarClose} onFocus={CancelSidebarClose} onBlur={ScheduleSidebarClose} onClick={ToggleSidebar}>
+          <Icon name={sidebarContentCollapsed ? 'sidebar-expand' : 'sidebar-collapse'} size={16} />
+        </button>
         <div className="tb-history" role="group" aria-label="页面历史">
           <button className="icon-btn tb-history-btn" type="button" aria-label="返回" title={canGoBack ? '返回' : '无返回记录'} disabled={!canGoBack} onClick={onBack}><Icon name="arrow-left" size={16} /></button>
           <button className="icon-btn tb-history-btn" type="button" aria-label="前进" title={canGoForward ? '前进' : '无前进记录'} disabled={!canGoForward} onClick={onForward}><Icon name="arrow-right" size={16} /></button>
@@ -587,13 +632,13 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
 
     <div className="app-body">
       <div className="sidebar-slot">
-      <aside ref={sidebarRef} id="app-sidebar" className="sidebar" onPointerEnter={CancelSidebarClose} onPointerLeave={ScheduleSidebarClose} onFocus={CancelSidebarClose} onBlur={ScheduleSidebarClose} aria-label={page === 'developer' ? '开发者工具' : '主导航'}>
+      <aside ref={sidebarRef} id="app-sidebar" inert={sidebarContentCollapsed} className="sidebar" onPointerEnter={CancelSidebarClose} onPointerLeave={ScheduleSidebarClose} onFocus={CancelSidebarClose} onBlur={ScheduleSidebarClose} aria-label={page === 'developer' ? '开发者工具' : '主导航'}>
         {page === 'developer' ? <div className="sb-inner">
           {/* 开发者页专属侧栏：新建评测 + 评估/对比/运行日志导航 + 评测记录列表；用户卡与"返回工作区"留在壳层 */}
           <DeveloperSidebar navRef={navRef} indicatorRef={navIndicatorRef} />
           <div className="sb-foot">
             <div className="uc-row">
-              <button className="user-card" type="button" data-menu-trigger="user" aria-expanded={userMenuPosition !== null} aria-haspopup="menu" onClick={(event) => OpenUserMenu(event.currentTarget)}>
+              <button className="user-card" type="button" data-menu-trigger="user" aria-label="用户菜单" aria-expanded={userMenuOpen} aria-haspopup="menu" onClick={(event) => OpenUserMenu(event.currentTarget)}>
                 <RenderUserAvatar />
                 <span className="uc-body"><span className="uc-name">{settings.nickname}</span></span>
                 <Icon name="chevron-up" size={12} className="chev" />
@@ -602,18 +647,11 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
             </div>
           </div>
         </div> : <div className="sb-inner">
-          <div className="mode-switch" data-mode={workspaceMode} role="group" aria-label="聊天或工作模式">
-            {sidebarContentCollapsed ? <button className="mode-switch-toggle" type="button" aria-label={modeToggleLabel} title={modeToggleLabel} data-focus-tooltip onClick={() => ChangeWorkspaceMode(workspaceMode === 'chat' ? 'work' : 'chat')}>
-              <Icon name={workspaceMode === 'chat' ? 'assistant' : 'briefcase'} size={16} />
-            </button> : <>
-              <span className="mode-switch-ind" aria-hidden="true" />
-              <button type="button" aria-label="聊天模式" title="聊天模式" data-focus-tooltip aria-pressed={workspaceMode === 'chat'} onClick={() => ChangeWorkspaceMode('chat')}>
-                <Icon name="assistant" size={16} /><span className="mode-switch-label">聊天</span>
-              </button>
-              <button type="button" aria-label="工作模式" title="工作模式" data-focus-tooltip aria-pressed={workspaceMode === 'work'} onClick={() => ChangeWorkspaceMode('work')}>
-                <Icon name="briefcase" size={16} /><span className="mode-switch-label">工作</span>
-              </button>
-            </>}
+          <div className="sb-search-row">
+            <div className="nav-item sb-history-search" role="search" aria-label="搜索对话">
+              <button className="sb-history-search-icon" type="button" aria-label="搜索对话" title="搜索对话" onClick={() => { if (autoCollapsed) RevealSidebar(); else SetCollapsed(false); requestAnimationFrame(() => searchInputRef.current?.focus()); }}><Icon name="search" size={17} /></button>
+              <SearchInput inputRef={searchInputRef} value={searchQuery} tabIndex={sidebarContentCollapsed ? -1 : 0} aria-hidden={sidebarContentCollapsed} placeholder="搜索对话" aria-label="搜索对话" autoComplete="off" onValueChange={ChangeHistorySearch} onKeyDown={(event) => { if (event.key === 'Escape') ChangeHistorySearch(''); }} />
+            </div>
           </div>
           {/* 导航固定不滚动，滚动条只出现在下方的会话列表区域 */}
           <nav className="nav workspace-nav" ref={navRef} aria-label="工作区">
@@ -628,13 +666,6 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
               <span>{route.label}</span>
             </button>)}
           </nav>
-
-          <div className="sb-search-row">
-            <div className="nav-item sb-history-search" role="search" aria-label="搜索对话">
-              <button className="sb-history-search-icon" type="button" aria-label="搜索对话" title="搜索对话" onClick={() => { if (autoCollapsed) RevealSidebar(); else SetCollapsed(false); requestAnimationFrame(() => searchInputRef.current?.focus()); }}><Icon name="search" size={17} /></button>
-              <input ref={searchInputRef} type="search" value={searchQuery} tabIndex={sidebarContentCollapsed ? -1 : 0} aria-hidden={sidebarContentCollapsed} placeholder="搜索对话" aria-label="搜索对话" autoComplete="off" onChange={(event) => ChangeHistorySearch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') ChangeHistorySearch(''); }} />
-            </div>
-          </div>
 
           <div className="sb-scroll sb-conversation-history" inert={sidebarContentCollapsed}>
             <div className="sb-sec" aria-label="项目对话">
@@ -666,14 +697,14 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
               </div>
               <div className="ti-list" id="history-recent" hidden={Boolean(historySectionState.recent)}>
                 {visibleConversations.map((item) => RenderConversationRow(item, 'recent'))}
-                {!visibleConversations.length && <div className="ti-empty">{searchKeyword ? '没有匹配的对话' : workspaceMode === 'work' ? '还没有工作会话' : '还没有聊天会话'}</div>}
+                {!visibleConversations.length && <div className="ti-empty">{searchKeyword ? '没有匹配的对话' : '还没有对话'}</div>}
               </div>
             </div>
           </div>
 
           <div className="sb-foot">
             <div className="uc-row">
-              <button className="user-card" type="button" data-menu-trigger="user" aria-expanded={userMenuPosition !== null} aria-haspopup="menu" onClick={(event) => OpenUserMenu(event.currentTarget)}>
+              <button className="user-card" type="button" data-menu-trigger="user" aria-label="用户菜单" aria-expanded={userMenuOpen} aria-haspopup="menu" onClick={(event) => OpenUserMenu(event.currentTarget)}>
                 <RenderUserAvatar />
                 <span className="uc-body"><span className="uc-name">{settings.nickname}</span></span>
                 <Icon name="chevron-up" size={12} className="chev" />
@@ -682,6 +713,39 @@ function AppShell({ page, onNavigate, canGoBack, canGoForward, onBack, onForward
           </div>
         </div>}
       </aside>
+      {!autoCollapsed && <div className="sb-resize" role="separator" aria-label="调整侧栏宽度" aria-orientation="vertical"
+        aria-controls="app-sidebar" aria-valuemin={0} aria-valuemax={maxWidth} aria-valuenow={sidebarContentCollapsed ? 0 : sidebarWidth}
+        tabIndex={sidebarContentCollapsed ? -1 : 0}
+        onDoubleClick={() => ResizeSidebar(SidebarDefault)}
+        onKeyDown={(event) => {
+          const width = sidebarContentCollapsed ? 0 : sidebarWidth;
+          if (event.key === 'ArrowLeft') ResizeSidebar(width <= SidebarMin ? 0 : width - 10);
+          else if (event.key === 'ArrowRight') ResizeSidebar(width ? width + 10 : SidebarMin);
+          else if (event.key === 'Home') ResizeSidebar(0);
+          else if (event.key === 'End') ResizeSidebar(maxWidth);
+          else if (event.key === 'Enter') ResizeSidebar(SidebarDefault);
+          else return;
+          event.preventDefault();
+        }}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || !event.isPrimary) return;
+          event.preventDefault();
+          CancelSidebarClose();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { id: event.pointerId, start: event.clientX, width: sidebarContentCollapsed ? 0 : sidebarWidth, preferred: preferredWidth };
+          SetResizing(true);
+        }}
+        onPointerMove={(event) => {
+          const session = drag.current;
+          if (!session || session.id !== event.pointerId) return;
+          const delta = event.clientX - session.start;
+          if (Math.abs(delta) < 2 && session.width === (sidebarContentCollapsed ? 0 : sidebarWidth)) return;
+          const width = session.width + delta;
+          if (sidebarContentCollapsed && width < SidebarSnapOpen) return;
+          ResizeSidebar(width);
+        }}
+        onLostPointerCapture={() => { drag.current = null; SetResizing(false); }}
+      />}
       </div>
       <main className="main-frame">
         <div className="page-container">{children(page === 'assistant' ? conversationToolbar : null)}</div>
