@@ -1,4 +1,5 @@
-import { DynamicOptionPrefix, type FormFillOperation } from './browser-form-service';
+import { DynamicOptionPrefix } from '../domain/form-markers';
+import type { FormFillOperation } from '../domain/form-model';
 
 /** combobox 模式允许直接录入学校；普通 Select 的内部搜索词不能当成已选业务值。 */
 export const FeishuSelectValueScript = `
@@ -25,9 +26,9 @@ export const FeishuSelectEnrichmentScript = `
     const input = root.classList.contains('atsx-select-combobox') ? root.querySelector('input.atsx-select-search__field') : null;
     const target = input instanceof HTMLInputElement ? input : trigger;
     const value = feishuSelectedValue(target);
-    const record = /^(education|project|career|internship)\\[(\\d+)\\]/.exec(root.id);
+    const record = /^(education|project|career|internship|language)\\[(\\d+)\\]/.exec(root.id);
     const context = contextOf(root);
-    const section = record ? ({education:'education',project:'project',career:'work',internship:'work'})[record[1]] : context.s;
+    const section = record ? ({education:'education',project:'project',career:'work',internship:'work',language:'language'})[record[1]] : context.s;
     preserve(target,'aria-label');
     preserve(target,'role');
     target.setAttribute('aria-label',encodedName(target,label,true,{
@@ -57,13 +58,19 @@ export function FeishuSelectOptionsExpression(operation: FormFillOperation): str
     if (typeof identity !== 'string' || !identity) return {ready:false,reason:'target_identity_unavailable'};
     const trigger = [...document.querySelectorAll('[data-avery-form-semantic="custom-select"]')]
       .find(element => window.__averyFormIdentities?.nodes.get(element) === identity && element.closest('.atsx-select'));
-    const menu = trigger && document.getElementById(trigger.getAttribute('aria-controls') || '');
-    const popup = menu?.closest('.atsx-select-dropdown');
+    let menu,popup;
     const visible = element => {
       if (!(element instanceof HTMLElement) || !element.isConnected) return false;
       const rect=element.getBoundingClientRect(),style=getComputedStyle(element);
       return rect.width>0 && rect.height>0 && style.display!=='none' && style.visibility!=='hidden';
     };
+    const availableUntil=Date.now()+1500;
+    while(trigger?.isConnected && Date.now()<availableUntil) {
+      menu=document.getElementById(trigger.getAttribute('aria-controls') || '');
+      popup=menu?.closest('.atsx-select-dropdown');
+      if(visible(popup)&&visible(menu))break;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
     if (!visible(popup) || !visible(menu)) return {ready:false,reason:'menu_unavailable'};
     let previous, stable=0;
     const stopAt=Date.now()+1500;

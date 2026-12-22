@@ -1,142 +1,21 @@
+import { FormFieldAliases, CanonicalFormField, DefinitionForKey, AliasesForKey, ScopedFormField, CanonicalFormSection, type FormFieldDefinition } from '../domain/form-catalog';
+import { ParseFormSelectionProof } from '../domain/form-selection-proof';
+export { FormFieldAliases, CanonicalFormField } from '../domain/form-catalog';
+import { EncodedFormFieldPrefix } from '../domain/form-markers';
+export { EncodedFormFieldPrefix, DynamicOptionPrefix } from '../domain/form-markers';
 import { createHash, randomUUID } from 'node:crypto';
-import { ProfileCategoryValues } from '@avery/contracts';
-import { BrowserDateAdapters, type BrowserDateAdapterId } from './browser-date-adapters';
+import { ProfileCategoryValues, ResumeDataSchema } from '@avery/contracts';
+import { BrowserDateAdapterIds } from '../domain/browser-model';
+import { AgentBrowserError, type FormValueType, type MatchStrategy, type FormSection, type FormField, type FormFillOperation, type MissingFormField, type FormMatchCandidate, type FormFillPlan, type FormOptionObservation, type FormFact } from '../domain/form-model';
+import { FormValuesMatch, NormalizeFormLabel, ParseFormDateValue, ParseFormSalary, SalaryValueForForm } from '../domain/form-values';
 
 const FormSemanticAcceptScore = 0.78;
 const FormHighConfidenceScore = 0.95;
 const FormHighConfidenceLeadMargin = 0.05;
 const FormSemanticLeadMargin = 0.08;
 
-export type FormValueType = 'text' | 'phone' | 'email' | 'date' | 'yearMonth' | 'region' | 'enum' | 'file' | 'unknown';
-export type MatchStrategy = 'exact' | 'semantic' | 'agent';
-export type FormSection = 'personal' | 'education' | 'work' | 'project' | 'preference';
-
-export type FormField = {
-  fieldId: string;
-  ref: string;
-  pageRevision: number;
-  label: string;
-  section?: string;
-  fieldName?: string;
-  control: 'text' | 'select' | 'checkbox' | 'radio' | 'file';
-  inputType?: string;
-  required?: boolean;
-  disabled?: boolean;
-  readOnly?: boolean;
-  autocomplete?: string;
-  filled?: boolean;
-  /** Inspect 的真实保留值；缺失时不能用“非空”代替值核验。 */
-  currentValue?: string;
-  nodeIdentity?: string;
-  valid?: boolean;
-  validationMessage?: string;
-  options?: Array<{ label: string; value: string; selected?: boolean }>;
-  raw: {
-    label?: string;
-    name?: string;
-    id?: string;
-    placeholder?: string;
-    ariaLabel?: string;
-    ariaLabelledBy?: string;
-    autocomplete?: string;
-    nearbyTexts: string[];
-    optionTexts?: string[];
-  };
-  context: {
-    section?: FormSection;
-    recordIndex?: number;
-    recordIdentity?: string;
-    groupHeading?: string;
-    precedingLabels: string[];
-    followingLabels: string[];
-  };
-  semantic: {
-    concept: string | 'unknown';
-    aliases: string[];
-    valueType: FormValueType;
-    confidence: number;
-  };
-  interaction: {
-    adapter?: BrowserDateAdapterId;
-    kind: 'input' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'cascader' | 'datePicker' | 'upload' | 'unknown';
-    editable: boolean;
-    levels?: number;
-    requiresCommit?: boolean;
-  };
-};
-
-export type FormFillOperation = {
-  targetSection?: string;
-  targetLabel?: string;
-  targetNodeIdentity?: string;
-  targetConcept?: string;
-  targetRecordIdentity?: string;
-  sourceRecordKey?: string;
-  expectedValue?: string;
-  adapter?: BrowserDateAdapterId;
-  kind: 'fill' | 'select' | 'check' | 'custom_select' | 'custom_date';
-  ref: string;
-  key: string;
-  occurrence: number;
-  /** 日期定位使用完整表单中同语义、同标签的序号，不能随已填字段过滤而变化。 */
-  targetOccurrence?: number;
-  /** ATS 重复经历的页面记录序号，与来源记录匹配序号分开保存。 */
-  targetRecordIndex?: number;
-  value: string;
-  label: string;
-  sourceTitle: string;
-  sourcePath: string;
-  sourcePaths: string[];
-  concept: string;
-  strategy: MatchStrategy;
-};
-export type MissingFormField = { key: string; concept: string; fieldId: string; label: string; control: FormField['control']; required: boolean };
-export type FormMatchCandidate = { sourcePath: string; concept: string; score: number; evidence: string[]; label?: string; equivalentSourcePaths?: string[] };
-export type FormFillPlan = {
-  review?: Record<string, unknown>;
-  pageRevision: number;
-  createdAt: number;
-  continuationId?: string;
-  publicAmbiguous?: Array<Record<string, unknown>>;
-  operations: FormFillOperation[];
-  /** 已经与来源一致的审阅项只核验，不重复写入。 */
-  verifiedOperations?: FormFillOperation[];
-  skipped: Array<{ fieldId?: string; label: string; reason: string } & Partial<FormOptionObservation>>;
-  missingFields: MissingFormField[];
-  ambiguous: Array<{ fieldId: string; label: string; candidates: FormMatchCandidate[] }>;
-  unmatched: Array<{ fieldId: string; label: string; required: boolean; context: string[] }>;
-  sourceTitles: string[];
-};
-
-/** 只包含本次弹层实际观察到的候选，不代表完整目录，也不授权生成新的用户事实。 */
-export type FormOptionObservation = {
-  requestedValue: string;
-  observedOptions: string[];
-  optionsTruncated: boolean;
-  observationScope: 'visible_options';
-  selectedPath: string[];
-  searchAttempted: boolean;
-  optionsBeforeSearch?: string[];
-};
-export type FormFact = {
-  key: string;
-  concept: string;
-  section?: string;
-  recordIndex?: number;
-  value: string;
-  valueType: FormValueType;
-  sourceTitle: string;
-  sourcePath: string;
-  reusable: boolean;
-};
-
-export class AgentBrowserError extends Error {
-  constructor(public readonly code: string, message: string, public readonly statusUnknown = false) {
-    super(message);
-    this.name = 'AgentBrowserError';
-  }
-}
-
+export { AgentBrowserError } from '../domain/form-model';
+export type { FormValueType, MatchStrategy, FormSection, FormField, FormFillOperation, MissingFormField, FormMatchCandidate, FormFillPlan, FormOptionObservation, FormFact } from '../domain/form-model';
 
 function StringList(value: unknown, maximum = 8): string[] {
   if (!Array.isArray(value)) return [];
@@ -166,14 +45,21 @@ function ResolveFieldKey(input: {
   contextualTexts: string[];
   section?: string;
 }): { key?: string; confidence: number; exact: boolean } {
-  for (const text of input.explicitTexts) {
-    const key = CanonicalFormField(text);
+  const [label = ''] = input.explicitTexts;
+  const ownLabel = NormalizeFormLabel(label);
+  const descriptiveLabel = Boolean(ownLabel && !/^(?:请输入|请选择|请填写|pleaseenter|pleaseselect|select)$/.test(ownLabel));
+  // 英文业务标题只接受完整别名，避免控件 ID 中的短词子串覆盖标题。
+  const englishTitle = descriptiveLabel && /[a-z]{2,}/i.test(label) && !/\p{Script=Han}/u.test(label);
+  if (/(?:描述|内容|说明|description)$/.test(ownLabel) && !ScopedFormField(label,input.section)) return {confidence:0,exact:false};
+  for (const text of englishTitle ? [label] : input.explicitTexts) {
+    const key = ScopedFormField(text, input.section);
     if (key) return { key, confidence: 1, exact: true };
   }
+  if (englishTitle) return { confidence: 0, exact: false };
+  // 正文标签不能靠短词包含关系退化成机构名、姓名或职位；未知描述留待审阅。
+  if (/(?:描述|内容|说明|description)$/.test(ownLabel)) return { confidence: 0, exact: false };
   let best: { key?: string; confidence: number } = { confidence: 0 };
   // 有明确业务标题时，附近的学校/工作字段只能提供区块背景，不能替换字段本身。
-  const ownLabel = NormalizeFormLabel(input.explicitTexts[0]);
-  const descriptiveLabel = Boolean(ownLabel && !/^(?:请输入|请选择|请填写|pleaseenter|pleaseselect)$/.test(ownLabel));
   for (const [key, aliases] of FormFieldAliases) {
     const definition = DefinitionForKey(key, input.section);
     const section = CanonicalFormSection(input.section);
@@ -201,18 +87,22 @@ function FieldInteraction(
   };
   if (metadata.adapter === 'moka' && control === 'select') return {
     adapter: 'moka', kind: ['date', 'yearMonth'].includes(definition?.valueType ?? '') ? 'datePicker' : 'select', editable: false, requiresCommit: true,
+    ...(metadata.valuePrecision==='yearMonth'?{valuePrecision:'yearMonth' as const}:{}),
   };
   if (metadata.adapter === 'beisen' && control === 'select') return {
     adapter: 'beisen', kind: definition?.valueType === 'region' ? 'cascader'
-      : ['date','yearMonth'].includes(definition?.valueType ?? '') ? 'datePicker' : 'select',
+      : metadata.interactionKind === 'select' ? 'select' : ['date','yearMonth'].includes(definition?.valueType ?? '') ? 'datePicker' : 'select',
     editable: false, requiresCommit: true,
   };
   if (control === 'file') return { kind: 'upload', editable: false };
   if (control === 'radio') return { kind: 'radio', editable: true };
   if (control === 'checkbox') return { kind: 'checkbox', editable: true };
-  if (control === 'text') return { kind: String(metadata.tag ?? '').toLowerCase() === 'textarea' ? 'textarea' : 'input', editable: true };
+  if (control === 'text') return { kind: String(metadata.tag ?? '').toLowerCase() === 'textarea' ? 'textarea' : 'input', editable: true,
+    ...(metadata.adapter === 'beisen' ? {adapter:'beisen' as const} : {}) };
   if (definition?.valueType === 'date' || definition?.valueType === 'yearMonth' || /date|month/.test(inputType)) {
-    return { kind: 'datePicker', editable: options === undefined, requiresCommit: metadata.requiresCommit === true };
+    const dateRange: FormField['interaction']['dateRange'] = typeof metadata.dateRangeId === 'string' && (metadata.dateRangeEdge === 'start' || metadata.dateRangeEdge === 'end')
+      ? { id: metadata.dateRangeId, edge: metadata.dateRangeEdge } : undefined;
+    return { kind: 'datePicker', editable: options === undefined, requiresCommit: metadata.requiresCommit === true, ...(dateRange ? { dateRange } : {}) };
   }
   if (definition?.valueType === 'region' && !options?.length) {
     return { kind: 'cascader', editable: true, levels: Number.isSafeInteger(metadata.levels) ? Math.min(3, Math.max(1, Number(metadata.levels))) : 3, requiresCommit: metadata.requiresCommit !== false };
@@ -220,7 +110,7 @@ function FieldInteraction(
   return { kind: 'select', editable: true, requiresCommit: metadata.requiresCommit === true };
 }
 
-export const EncodedFormFieldPrefix = '__avery_field__';
+
 
 function DecodeFormFieldContext(value: unknown): Record<string, unknown> {
   if (typeof value !== 'string' || !value.startsWith(EncodedFormFieldPrefix)) return {};
@@ -243,17 +133,23 @@ function DecodeFormFieldContext(value: unknown): Record<string, unknown> {
       ...(typeof parsed.v === 'boolean' ? { filledState: parsed.v } : {}),
       ...(typeof parsed.q === 'string' ? { currentValue: parsed.q } : {}),
       ...(typeof parsed.j === 'string' ? { nodeIdentity: parsed.j } : {}),
+      ...(typeof parsed.rg === 'string' ? { radioGroup: parsed.rg } : {}),
+      ...(Array.isArray(parsed.cu)&&parsed.cu.length>0&&parsed.cu.length<=8&&parsed.cu.every(id=>typeof id==='string'&&id.length>0&&id.length<=200)
+        ? {componentNodeIdentities:[...new Set(parsed.cu)]} : {}),
       ...(typeof parsed.u === 'boolean' ? { required: parsed.u } : {}),
       ...(typeof parsed.k === 'string' ? { recordIdentity: parsed.k } : {}),
+      ...(typeof parsed.dr === 'string' ? { dateRangeId: parsed.dr, dateRangeEdge: parsed.de } : {}),
       ...(parsed.d === true ? { disabled: true } : {}),
-      ...(typeof parsed.t === 'string' && Object.hasOwn(BrowserDateAdapters, parsed.t) ? { adapter: parsed.t } : {}),
+      ...(typeof parsed.t === 'string' && BrowserDateAdapterIds.some(id => id === parsed.t) ? { adapter: parsed.t } : {}),
+      ...(parsed.ik === 'select' ? {interactionKind:'select'} : {}),
+      ...(parsed.dp === 'yearMonth' ? {valuePrecision:'yearMonth'} : {}),
     };
   } catch { return {}; }
 }
 
 function InferTemporalSection(texts: string[]): FormSection | undefined {
   const text = texts.map(NormalizeFormLabel).join(' ');
-  if (/入学|毕业时间|毕业日期|教育.*(?:开始|结束)|(?:开始|结束).*教育|educationstart|educationend/.test(text)) return 'education';
+  if (/入学|毕业时间|毕业日期|graduationdate|enrollmentdate|教育.*(?:开始|结束)|(?:开始|结束).*教育|educationstart|educationend/.test(text)) return 'education';
   if (/入职|离职|工作.*(?:开始|结束)|(?:开始|结束).*工作|workstart|workend|employmentstart|employmentend/.test(text)) return 'work';
   if (/项目.*(?:开始|结束)|(?:开始|结束).*项目|projectstart|projectend/.test(text)) return 'project';
   return undefined;
@@ -321,7 +217,8 @@ export function FormFields(refs: Record<string, unknown>, pageRevision = 0): For
     const fixedDefinition = resolved.exact && resolved.key && resolved.key !== 'startDate' && resolved.key !== 'endDate'
       ? DefinitionForKey(resolved.key)
       : undefined;
-    const section = fixedDefinition?.section ?? observedSection;
+    const educationSummary = /^(最高学历|最高学位|(?:预计)?毕业(?:时间|日期))$/.test(NormalizeFormLabel(raw.label));
+    const section = observedSection === 'reference' ? observedSection : educationSummary ? 'education' : fixedDefinition?.section ?? observedSection;
     const context = {
       ...(section ? { section } : {}),
       ...(Number.isSafeInteger(metadata.recordIndex) && Number(metadata.recordIndex) >= 0 ? { recordIndex: Number(metadata.recordIndex) } : {}),
@@ -334,7 +231,8 @@ export function FormFields(refs: Record<string, unknown>, pageRevision = 0): For
     const contextualResolution = resolved.exact || metadata.adapter === 'moka' ? resolved : ResolveFieldKey({ explicitTexts, contextualTexts, section });
     // 复合手机号控件中的选择器仅用于国际区号，当前自动填写只处理实际号码输入框。
     if (control === 'select' && contextualResolution.key === 'phone') continue;
-    const definition = fixedDefinition ?? (contextualResolution.key ? DefinitionForKey(contextualResolution.key, section) : undefined);
+    const definition = section === 'reference' ? undefined
+      : fixedDefinition ?? (contextualResolution.key ? DefinitionForKey(contextualResolution.key, section) : undefined);
     const unscopedDate = !section && (contextualResolution.key === 'startDate' || contextualResolution.key === 'endDate');
     fields.push({
       fieldId: `field-${ref.slice(1)}`,
@@ -353,7 +251,10 @@ export function FormFields(refs: Record<string, unknown>, pageRevision = 0): For
       ...(typeof metadata.autocomplete === 'string' && metadata.autocomplete ? { autocomplete: metadata.autocomplete.slice(0, 80) } : {}),
       ...(filled === undefined ? {} : { filled }),
       ...(typeof metadata.currentValue === 'string' ? { currentValue: metadata.currentValue.slice(0, 20000) } : {}),
+      ...(ParseFormSelectionProof(metadata.selectionProof) ? { selectionProof:ParseFormSelectionProof(metadata.selectionProof) } : {}),
       ...(typeof metadata.nodeIdentity === 'string' ? { nodeIdentity: metadata.nodeIdentity } : {}),
+      ...(control === 'radio' && typeof metadata.radioGroup === 'string' ? {radioGroup:metadata.radioGroup} : {}),
+      ...(Array.isArray(metadata.componentNodeIdentities)?{componentNodeIdentities:metadata.componentNodeIdentities as string[]} : {}),
       ...(typeof metadata.valid === 'boolean' ? { valid: metadata.valid } : {}),
       ...(typeof metadata.validationMessage === 'string' && metadata.validationMessage ? { validationMessage: metadata.validationMessage.slice(0, 300) } : {}),
       ...(options?.length ? { options } : {}),
@@ -371,202 +272,8 @@ export function FormFields(refs: Record<string, unknown>, pageRevision = 0): For
   return fields.slice(0, 300);
 }
 
-export function NormalizeFormLabel(value: unknown): string {
-  return String(value ?? '').toLowerCase().replace(/[\s_\-—–·:：()（）[\]【】]/g, '');
-}
-
-/** 仅归并字段内含义明确的枚举别名；非全日制、不同到岗周期不会因子串相似而合并。 */
-export const FormOptionAliases: Record<string, string[][]> = {
-  educationType: [['统招全日制', '全国普通高等院校全日制']],
-  availability: [['1周内', '一周内', '一星期内'], ['1个月内', '一个月内'], ['3个月内', '三个月内'], ['3个月以上', '三个月以上']],
-  workYears: [['在校学生', '在读学生', '学生'], ['刚毕业', '应届毕业生', '应届生']],
-};
-
 /** 页面快照仅将当前候选观察器标记的元素作为可选项，不能混入页面正文中的同名按钮。 */
-export const DynamicOptionPrefix = '__avery_dynamic_option__:';
 
-export function NormalizeFormOption(key: string, value: unknown): string {
-  const normalized = NormalizeFormLabel(value);
-  if (key === 'ethnicity') return normalized.replace(/族$/, '');
-  const groups = FormOptionAliases[key] ?? [];
-  return groups.find(group => group.includes(normalized))?.[0] ?? normalized;
-}
-
-/** 解析完整的日期值而非任意文本前缀；来源没有日精度时，由调用方按年月比较。 */
-export function ParseFormDateValue(value: string): { year: number; month: number; day?: number } | undefined {
-  const match = value.trim().match(/^(\d{4})[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?|月)?$/);
-  if (!match) return undefined;
-  const year = Number(match[1]), month = Number(match[2]), day = match[3] ? Number(match[3]) : undefined;
-  if (year < 1900 || year > 2200 || month < 1 || month > 12
-    || (day !== undefined && (day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()))) return undefined;
-  return { year, month, ...(day === undefined ? {} : { day }) };
-}
-
-/** 填写、选项匹配和业务回读共用规则：普通正文等值，年月来源按年月，枚举仅接受有限同义值。 */
-export function FormValuesMatch(key: string, expected: string, actual: string): boolean {
-  const plain = (value: string) => value.normalize('NFKC').replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
-  if (plain(expected) === plain(actual)) return true;
-  if (['birthDate', 'startDate', 'endDate', 'availability'].includes(key)) {
-    const source = ParseFormDateValue(expected), retained = ParseFormDateValue(actual);
-    if (source && retained) return source.year === retained.year && source.month === retained.month
-      && (source.day === undefined || source.day === retained.day);
-  }
-  return (key === 'ethnicity' || Object.hasOwn(FormOptionAliases, key))
-    && NormalizeFormOption(key, expected) === NormalizeFormOption(key, actual);
-}
-
-export const FormFieldAliases: Array<[string, string[]]> = [
-  ['emergencyContactName', ['紧急联系人', '紧急联系人姓名', 'emergencycontactname']],
-  ['emergencyContactPhone', ['紧急联系电话', '紧急联系人电话', '紧急联系人手机', 'emergencycontactphone']],
-  ['idNumber', ['证件号码', '证件号', '身份证号', '身份证号码', 'idnumber', 'identitynumber']],
-  ['idType', ['证件类型', '证件种类', 'idtype']],
-  ['phone', ['手机号', '手机号码', '联系电话', '电话', 'phone', 'mobile', 'tel']],
-  ['email', ['邮箱', '电子邮箱', '电子邮件', 'email']],
-  ['name', ['姓名', '真实姓名', 'name', 'fullname']],
-  ['gender', ['性别', 'gender', 'sex']],
-  ['birthDate', ['出生日期', '出生日期 (年龄)', '出生年月', '生日', 'birthdate', 'birthday']],
-  ['nationality', ['国籍', '国籍/地区', '国家/地区', 'nationality']],
-  ['nativePlace', ['籍贯', '祖籍', 'nativeplace']],
-  ['ethnicity', ['民族', 'ethnicity']],
-  ['residence', ['现居地', '居住地', '现居住地', '所在地', 'residence', 'currentlocation']],
-  ['hukou', ['户籍所在地', '户口所在地', '户籍', 'hukou']],
-  ['workYears', ['工作年限', '工作经验', '从业年限', 'workyears', 'workexperience']],
-  ['politicalStatus', ['政治面貌', 'politicalstatus']],
-  ['maritalStatus', ['婚姻状况', '婚姻状态', 'maritalstatus']],
-  ['school', ['学校', '学校名称', '毕业院校', '院校', 'school', 'university']],
-  ['major', ['专业', '专业名称', '最近毕业专业', 'major']],
-  ['educationType', ['学历类型', '学习形式', '教育类型', 'educationtype', 'studytype']],
-  ['degreeLevel', ['学历', '最高学历', 'educationlevel', 'degreelevel']],
-  ['degree', ['学位', '最高学位', 'degree']],
-  ['company', ['公司', '公司名称', '单位名称', '工作单位', 'company', 'employer']],
-  ['position', ['职位', '职位名称', '岗位名称', '职务', 'position', 'jobtitle']],
-  ['department', ['部门', '部门名称', 'department']],
-  ['companyNature', ['企业性质', '公司性质', 'companynature']],
-  ['companySize', ['企业规模', '公司规模', 'companysize']],
-  ['annualSalary', ['职位年薪', '年薪', 'annualsalary']],
-  ['workDescription', ['工作内容', '工作描述', '工作职责', '职责描述', 'workdescription']],
-  ['projectName', ['项目名称', '项目名', '实践名称', 'projectname']],
-  ['projectRole', ['项目角色', '担任角色', 'projectrole']],
-  ['projectDescription', ['项目描述', '项目内容', '实践描述', 'projectdescription']],
-  ['projectResponsibility', ['项目职责', '项目中职责', '项目负责内容', '项目责任', 'projectresponsibility', 'projectresponsibilities']],
-  ['startDate', ['开始时间', '起始时间', '入学时间', '入职时间', 'startdate']],
-  ['endDate', ['结束时间', '毕业时间', '离职时间', 'enddate']],
-  ['targetRole', ['目标岗位', '期望职位', '期望岗位', '求职岗位', 'targetrole']],
-  ['targetProvince', ['期望省份', '工作省份', 'targetprovince']],
-  ['targetCity', ['期望城市', '工作城市', '意向城市', '意向工作城市', 'targetcity']],
-  ['targetCategory', ['期望职类', '职位类别', '目标职类', 'targetcategory']],
-  ['targetFunction', ['期望职能', '职位职能', '目标职能', 'targetfunction']],
-  ['salary', ['期望薪资', '薪资要求', 'expectedsalary', 'salary']],
-  ['availability', ['到岗时间', '可到岗时间', 'availability']],
-  ['informationSource', ['信息来源', '获知渠道', '招聘渠道', 'informationsource']],
-  ['workMode', ['工作方式', '办公方式', 'workmode']],
-  ['jobSeekingType', ['工作类型', '求职类型', '用工类型', 'jobseekingtype', 'employmenttype']],
-  ['acceptTransfer', ['是否服从调配', '服从调配', '接受调配', 'accepttransfer', 'acceptrelocation']],
-  ['acceptGlobalAssignment', ['是否接受全球派遣', '全球派遣', '海外派遣', 'acceptglobalassignment', 'globalmobility']],
-];
-
-type FormFieldDefinition = {
-  concept: string;
-  section: FormSection;
-  valueType: FormValueType;
-  reusable?: boolean;
-};
-
-const FormFieldDefinitions: Record<string, FormFieldDefinition> = {
-  emergencyContactName: { concept: 'personal.emergencyContactName', section: 'personal', valueType: 'text' },
-  emergencyContactPhone: { concept: 'personal.emergencyContactPhone', section: 'personal', valueType: 'phone' },
-  idNumber: { concept: 'personal.idNumber', section: 'personal', valueType: 'text' },
-  idType: { concept: 'personal.idType', section: 'personal', valueType: 'enum' },
-  phone: { concept: 'personal.phone', section: 'personal', valueType: 'phone', reusable: true },
-  email: { concept: 'personal.email', section: 'personal', valueType: 'email', reusable: true },
-  name: { concept: 'personal.name', section: 'personal', valueType: 'text', reusable: true },
-  gender: { concept: 'personal.gender', section: 'personal', valueType: 'enum' },
-  birthDate: { concept: 'personal.birthDate', section: 'personal', valueType: 'date' },
-  nationality: { concept: 'personal.nationality', section: 'personal', valueType: 'enum' },
-  nativePlace: { concept: 'personal.nativePlace', section: 'personal', valueType: 'region' },
-  ethnicity: { concept: 'personal.ethnicity', section: 'personal', valueType: 'enum' },
-  residence: { concept: 'personal.currentRegion', section: 'personal', valueType: 'region' },
-  hukou: { concept: 'personal.hukouRegion', section: 'personal', valueType: 'region' },
-  workYears: { concept: 'personal.workYears', section: 'personal', valueType: 'enum' },
-  politicalStatus: { concept: 'personal.politicalStatus', section: 'personal', valueType: 'enum' },
-  maritalStatus: { concept: 'personal.maritalStatus', section: 'personal', valueType: 'enum' },
-  school: { concept: 'education.school', section: 'education', valueType: 'text' },
-  major: { concept: 'education.major', section: 'education', valueType: 'text' },
-  educationType: { concept: 'education.educationMode', section: 'education', valueType: 'enum' },
-  degreeLevel: { concept: 'education.degreeLevel', section: 'education', valueType: 'enum' },
-  degree: { concept: 'education.degree', section: 'education', valueType: 'enum' },
-  company: { concept: 'work.company', section: 'work', valueType: 'text' },
-  position: { concept: 'work.title', section: 'work', valueType: 'text' },
-  department: { concept: 'work.department', section: 'work', valueType: 'text' },
-  companyNature: { concept: 'work.companyNature', section: 'work', valueType: 'enum' },
-  companySize: { concept: 'work.companySize', section: 'work', valueType: 'enum' },
-  annualSalary: { concept: 'work.annualSalary', section: 'work', valueType: 'text' },
-  workDescription: { concept: 'work.description', section: 'work', valueType: 'text' },
-  projectName: { concept: 'project.name', section: 'project', valueType: 'text' },
-  projectRole: { concept: 'project.role', section: 'project', valueType: 'text' },
-  projectDescription: { concept: 'project.description', section: 'project', valueType: 'text' },
-  projectResponsibility: { concept: 'project.responsibility', section: 'project', valueType: 'text' },
-  targetRole: { concept: 'preference.targetRole', section: 'preference', valueType: 'text' },
-  targetProvince: { concept: 'preference.targetRegion', section: 'preference', valueType: 'region' },
-  targetCity: { concept: 'preference.targetRegion', section: 'preference', valueType: 'region' },
-  targetCategory: { concept: 'preference.targetCategory', section: 'preference', valueType: 'enum' },
-  targetFunction: { concept: 'preference.targetFunction', section: 'preference', valueType: 'enum' },
-  salary: { concept: 'preference.expectedSalary', section: 'preference', valueType: 'text' },
-  availability: { concept: 'preference.availableDate', section: 'preference', valueType: 'date' },
-  informationSource: { concept: 'preference.informationSource', section: 'preference', valueType: 'enum' },
-  workMode: { concept: 'preference.workMode', section: 'preference', valueType: 'enum' },
-  jobSeekingType: { concept: 'preference.jobType', section: 'preference', valueType: 'enum' },
-  acceptTransfer: { concept: 'preference.acceptTransfer', section: 'preference', valueType: 'enum' },
-  acceptGlobalAssignment: { concept: 'preference.acceptGlobalAssignment', section: 'preference', valueType: 'enum' },
-};
-
-function DefinitionForKey(key: string, section?: string): FormFieldDefinition | undefined {
-  if ((key === 'startDate' || key === 'endDate') && section) {
-    const normalizedSection = CanonicalFormSection(section);
-    // 个人信息中的“毕业时间”属于教育事实，可为教育字段复用，不能误归入工作结束时间。
-    if (key === 'endDate' && normalizedSection === 'personal') {
-      return { concept: 'education.endDate', section: 'education', valueType: 'yearMonth' };
-    }
-    if (normalizedSection && normalizedSection !== 'personal' && normalizedSection !== 'preference') {
-      return { concept: `${normalizedSection}.${key}`, section: normalizedSection, valueType: 'yearMonth' };
-    }
-  }
-  if (key === 'startDate') return { concept: 'work.startDate', section: 'work', valueType: 'yearMonth' };
-  if (key === 'endDate') return { concept: 'work.endDate', section: 'work', valueType: 'yearMonth' };
-  return FormFieldDefinitions[key];
-}
-
-function AliasesForKey(key: string): string[] {
-  return FormFieldAliases.find(([candidate]) => candidate === key)?.[1] ?? [];
-}
-
-/**
- * 隔离浏览器的可访问性快照只返回控件自身名称。部分 ATS 将标签渲染为相邻 div，
- * 因而这里用固定、不可由模型修改的页面脚本补齐 aria-label，再由任务页快照生成原生 ref。
- * 语义标记不改变业务值；当前值通过独立只读回读供计划审阅和来源核验，不触发输入、点击或提交。
- */
-
-export function CanonicalFormField(value: unknown): string | undefined {
-  const label = NormalizeFormLabel(value);
-  if (!label) return undefined;
-  for (const [key, aliases] of FormFieldAliases) {
-    if (aliases.some((alias) => {
-      const normalizedAlias = NormalizeFormLabel(alias);
-      return label === normalizedAlias || label === `请输入${normalizedAlias}` || label === `请选择${normalizedAlias}`;
-    })) return key;
-  }
-  return undefined;
-}
-
-function CanonicalFormSection(value: unknown): FormSection | undefined {
-  const section = NormalizeFormLabel(value);
-  if (/个人|基本信息|personal|basicinfo/.test(section)) return 'personal';
-  if (/教育|education|school/.test(section)) return 'education';
-  if (/工作|任职|work|employment/.test(section)) return 'work';
-  if (/项目|在校实践|校园实践|project/.test(section)) return 'project';
-  if (/求职|意向|jobintention|preference/.test(section)) return 'preference';
-  return undefined;
-}
 
 function ExtractLabelledFacts(
   content: string,
@@ -580,7 +287,9 @@ function ExtractLabelledFacts(
   // 档案必须显式声明自己的模板分区，不能再把无分区旧正文归入分类默认分区。
   let section = allowedSection ? undefined : defaultSection;
   const occurrences = new Map<string, number>();
-  for (const rawLine of content.split(/\r?\n/).slice(0, 2_000)) {
+  const lines=content.split(/\r?\n/).slice(0,2_000);
+  for (let lineIndex=0;lineIndex<lines.length;lineIndex++) {
+    const rawLine=lines[lineIndex]!;
     const line = rawLine.trim();
     const heading = line.match(/^(?:#{1,6}\s*)?\[?([^\]：:]{1,40})\]?$/)?.[1];
     const headingSection = heading ? CanonicalFormSection(heading) : undefined;
@@ -589,11 +298,16 @@ function ExtractLabelledFacts(
       section = !allowedSection || headingSection === allowedSection ? headingSection : undefined;
       continue;
     }
-    const pair = line.match(/^(?:[-*]\s*)?([^：:]{1,40})[：:]\s*(.+)$/);
+    const pair = line.match(/^(?:[-*]\s*)?([^：:]{1,40})[：:][ \t]*(.*)$/);
     if (!pair) continue;
     if (allowedSection && section !== allowedSection) continue;
-    const key = CanonicalFormField(pair[1]);
-    const value = pair[2].trim();
+    const key = ScopedFormField(pair[1],section);
+    // 缩进正文属于当前字段；其中的“职位：”或 Markdown 章节不构成新的事实和分区。
+    const continuation:string[]=[];
+    while(lineIndex+1<lines.length&&/^(?: {2}|\t)/.test(lines[lineIndex+1]!)) {
+      continuation.push(lines[++lineIndex]!.replace(/^(?: {2}|\t)/,''));
+    }
+    const value = [pair[2],...continuation].join('\n').trim();
     if (!key || !value || /^(?:无|暂无|待填写|n\/a|null|-)$/.test(value.toLowerCase())) continue;
     const definition = DefinitionForKey(key, section);
     if (!definition) continue;
@@ -613,6 +327,42 @@ function ExtractLabelledFacts(
     });
   }
   return facts;
+}
+
+/** 直接使用已绑定简历的结构化数据，按来源记录保留日期、正文和字段关联。 */
+function StructuredResumeFacts(resume: Record<string, unknown>, sourceTitle: string, sourcePrefix: string): FormFact[] | undefined {
+  const parsed = ResumeDataSchema.safeParse(resume.data);
+  if (!parsed.success || parsed.data.mode !== 'structured') return undefined;
+  const data = parsed.data;
+  const bySection: Array<[FormSection, Array<Record<string, string>>]> = [
+    ['personal', [{
+      ...data.personal,
+      supplementalInfo: data.sections.filter(section => section.title.trim() && section.items.some(item => item.trim()))
+        .map(section => [section.title, ...section.items.filter(item => item.trim())].join('\n')).join('\n\n'),
+    }]],
+    ['education', data.education.map(row => ({
+      school: row.school, major: row.major,
+      [/学士|硕士学位|博士学位|bachelor of|master of|doctor of/i.test(row.degree) ? 'degree' : 'degreeLevel']: row.degree,
+      startDate: row.start, endDate: row.end,
+    }))],
+    ['work', data.work.map(row => ({
+      company: row.company, position: row.role, startDate: row.start, endDate: row.end,
+      workDescription: row.descriptions.join('\n'),
+    }))],
+    ['project', data.projects.map(row => ({
+      projectName: row.name, projectRole: row.role, startDate: row.start, endDate: row.end,
+      projectDescription: row.descriptions.join('\n'),
+    }))],
+  ];
+  return bySection.flatMap(([section, rows]) => rows.flatMap((row, recordIndex) =>
+    Object.entries(row).flatMap(([key, raw]) => {
+      const value = raw.trim(), definition = DefinitionForKey(key, section);
+      if (!value || !definition) return [];
+      return [{
+        key, concept: definition.concept, section, recordIndex, value, valueType: definition.valueType,
+        sourceTitle, sourcePath: `${sourcePrefix}.${section}.${key}.${recordIndex}`, reusable: definition.reusable === true,
+      }];
+    })));
 }
 
 /** 将 Host 已授权的档案和简历转为有来源标识的候选事实；无明确依据时保持缺失。 */
@@ -641,6 +391,7 @@ export function BuildFormFacts(sources: Record<string, unknown>): { facts: FormF
     const fallbackKey = category === 'education' ? 'school' : category === 'work' ? 'company' : category === 'project' ? 'projectName' : '';
     const fallbackDefinition = fallbackKey ? DefinitionForKey(fallbackKey, sectionByCategory[category]) : undefined;
     if (!extracted.length && fallbackKey && fallbackDefinition) facts.push({
+      inferredFromTitle:true,
       key: fallbackKey,
       concept: fallbackDefinition.concept,
       section: fallbackDefinition.section,
@@ -659,7 +410,8 @@ export function BuildFormFacts(sources: Record<string, unknown>): { facts: FormF
     const resumeId = String(resume.id ?? 'bound').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100) || 'bound';
     const sourcePrefix = `resume.${resumeId}`;
     sourceTitles.push(title);
-    facts.push(...ExtractLabelledFacts(content, title, sourcePrefix));
+    const structured = StructuredResumeFacts(resume, title, sourcePrefix);
+    facts.push(...(structured ?? ExtractLabelledFacts(content, title, sourcePrefix)));
     // 无标签的联系方式仅从简历开头身份区域提取，不能把紧急联系人号码当成本人号码。
     const header = content.split(/^#{1,6}\s+(?:教育|工作|项目|技能|核心|education|work|project|skills)/im, 1)[0]
       .split(/\r?\n/).slice(0, 6).filter(line => !/紧急|emergency/i.test(line)).join('\n');
@@ -670,13 +422,13 @@ export function BuildFormFacts(sources: Record<string, unknown>): { facts: FormF
     const identity = firstLine.split(/[|｜]/, 1)[0].trim();
     const name = !CanonicalFormSection(identity) && !/简历|resume|curriculum\s+vitae/i.test(identity)
       && /^(?:\p{Script=Han}{2,12}|[\p{L}][\p{L} .'-]{1,59})$/u.test(identity) ? identity : undefined;
-    for (const [key, value] of [['email', email], ['phone', phone], ['name', name]] as const) {
+    for (const [key, value] of structured ? [] : [['email', email], ['phone', phone], ['name', name]] as const) {
       const definition = DefinitionForKey(key, 'personal');
       if (!value || !definition || facts.some((fact) => fact.key === key && fact.value === value)) continue;
       facts.push({ key, concept: definition.concept, section: 'personal', recordIndex: 0, value, valueType: definition.valueType, sourceTitle: title, sourcePath: `${sourcePrefix}.personal.${key}.0`, reusable: true });
     }
   }
-  const allowedKeys = new Set(FormFieldAliases.map(([key]) => key));
+  const allowedKeys: ReadonlySet<string> = new Set(FormFieldAliases.map(([key]) => key));
   for (const [index, decision] of decisions.slice(0, 30).entries()) {
     const key = String(decision.field ?? '');
     const value = String(decision.value ?? '').trim();
@@ -697,6 +449,15 @@ export function BuildFormFacts(sources: Record<string, unknown>): { facts: FormF
     });
   }
   if (decisions.length) sourceTitles.push('本轮用户补充');
+  // 明确的月薪可以推导年薪；保留原始来源记录，缺少单位或周期时不衍生新事实。
+  for (const fact of [...facts]) {
+    if (fact.key !== 'salary') continue;
+    const salary = ParseFormSalary(fact.value);
+    if (!salary || salary.period !== 'month' || facts.some(other => other.key === 'expectedAnnualSalary' && other.sourcePath.split('.').slice(0,-2).join('.') === fact.sourcePath.split('.').slice(0,-2).join('.'))) continue;
+    facts.push({ ...fact, key: 'expectedAnnualSalary', concept: 'preference.expectedAnnualSalary',
+      value: salary.amounts.map(amount => String(Number((amount * 12).toFixed(8)))).join('-') + '元/年',
+      sourcePath: fact.sourcePath.replace(/\.salary\./, '.expectedAnnualSalary.'), sourcePaths:fact.sourcePaths??[fact.sourcePath], sourceTitle: fact.sourceTitle + '（月薪换算年薪）' });
+  }
   return { facts, sourceTitles: [...new Set(sourceTitles)] };
 }
 
@@ -796,7 +557,7 @@ function MatchCandidates(field: FormField, facts: FormFact[], effectiveRecordInd
     const explicitFieldKey = [
       field.raw.label, field.raw.name, field.raw.id, field.raw.placeholder,
       field.raw.ariaLabel, field.raw.ariaLabelledBy, field.raw.autocomplete,
-    ].map(CanonicalFormField).find(Boolean);
+    ].map(text => ScopedFormField(text, field.context.section)).find(Boolean);
     const exact = conceptResolved
       && field.semantic.concept === fact.concept
       && explicitFieldKey === fact.key
@@ -867,7 +628,7 @@ export function CreateFormFillPlan(fields: FormField[], sources: Record<string, 
     const mappedFact = forcedSourcePath ? facts.find((fact) => fact.sourcePath === forcedSourcePath) : undefined;
     const semanticSection = field.context.section ?? field.section;
     const radioKey = field.control === 'radio' ? CanonicalFormField(field.fieldName ?? semanticSection) : undefined;
-    const key = mappedFact?.key ?? radioKey ?? CanonicalFormField(field.label)
+    const key = mappedFact?.key ?? radioKey ?? ScopedFormField(field.label, semanticSection)
       ?? FormFieldAliases.find(([candidate]) => DefinitionForKey(candidate, semanticSection)?.concept === field.semantic.concept)?.[0];
     const unresolvedScopedDate = field.semantic.concept === 'unknown' && (key === 'startDate' || key === 'endDate');
     if (!key || (field.semantic.concept === 'unknown' && !mappedFact && !unresolvedScopedDate)) {
@@ -895,14 +656,22 @@ export function CreateFormFillPlan(fields: FormField[], sources: Record<string, 
   }
 
   const assignments = new Map<string, FormMatchCandidate & { fact: FormFact; exact: boolean }>();
+  const summaryField = (field: FormField) => field.context.section === 'education'
+    && /^(最高学历|最高学位|(?:预计)?毕业(?:时间|日期))$/.test(NormalizeFormLabel(field.raw.label || field.label));
   for (const row of matchable.filter((candidate) => candidate.forcedSourcePath)) {
     const match = row.candidates[0];
     if (!match) throw new AgentBrowserError('BROWSER_ARGUMENT_INVALID', `Form source path is incompatible with target: ${row.field.fieldId}.`);
     assignments.set(row.field.fieldId, match);
-    if (!match.fact.reusable) consumedSources.add(match.sourcePath);
+    if (!match.fact.reusable && !summaryField(row.field)) consumedSources.add(match.sourcePath);
   }
 
-  const pending = matchable.filter((candidate) => !candidate.forcedSourcePath);
+  // 最高学历、毕业时间是同一经历的摘要，不能与经历字段争抢同一事实，也不能因此复制到另一条经历。
+  for (const row of matchable.filter(row => !row.forcedSourcePath && summaryField(row.field))) {
+    const match = AcceptCandidateGroup(EquivalentCandidateGroups(row.field, row.candidates));
+    if (match) assignments.set(row.field.fieldId, match);
+  }
+
+  const pending = matchable.filter((candidate) => !candidate.forcedSourcePath && !assignments.has(candidate.field.fieldId));
   const globallyAmbiguous = new Set<string>();
   while (pending.length) {
     const proposals = pending.flatMap((row) => {
@@ -959,12 +728,18 @@ export function CreateFormFillPlan(fields: FormField[], sources: Record<string, 
     const { field, key, occurrence, forcedSourcePath } = row;
     const first = assignments.get(field.fieldId);
     if (!first) continue;
-    const fact = first.fact;
-    const sourcePaths = first.equivalentSourcePaths ?? [fact.sourcePath];
+    const sourceFact = first.fact;
+    const salaryValue = ['salary','expectedAnnualSalary'].includes(key) ? SalaryValueForForm(sourceFact.value, field.raw.label || field.label) : sourceFact.value;
+    if (salaryValue === undefined) {
+      skipped.push({fieldId:field.fieldId,label:field.label,reason:'source_salary_unit_required'});
+      continue;
+    }
+    const fact = salaryValue === sourceFact.value ? sourceFact : { ...sourceFact, value: salaryValue };
+    const sourcePaths = fact.sourcePaths ?? first.equivalentSourcePaths ?? [fact.sourcePath];
     const strategy: MatchStrategy = forcedSourcePath ? 'agent' : first.exact ? 'exact' : 'semantic';
     if (field.control === 'select') {
       if (!field.options?.length) {
-        const kind = ['birthDate', 'startDate', 'endDate', 'availability'].includes(key) && ParseFormDateValue(fact.value) ? 'custom_date' : 'custom_select';
+        const kind = field.interaction.kind !== 'select' && ['birthDate', 'startDate', 'endDate', 'availability'].includes(key) && ParseFormDateValue(fact.value) ? 'custom_date' : 'custom_select';
         const targetOccurrence = kind === 'custom_date' || field.interaction.adapter === 'moka' ? fields.filter((candidate) => candidate.control === 'select'
           && !candidate.options?.length && candidate.semantic.concept === field.semantic.concept
           && NormalizeFormLabel(candidate.label) === NormalizeFormLabel(field.label)).indexOf(field) : undefined;

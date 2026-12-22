@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentBrowserRuntime } from '../../../apps/backend/src/electron/backend/agent-browser-runtime';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
-import { BrowserExtensionProtocolRevision } from '../../../apps/backend/src/electron/backend/browser-extension-bridge';
+import { AgentBrowserRuntime } from '../../../apps/backend/src/modules/browser/adapters/agent-browser-runtime';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
+import { BrowserExtensionProtocolRevision } from '../../../apps/backend/src/modules/browser/adapters/browser-extension-bridge';
 import { CreateDefaultModules } from '../../../packages/agent-modules-defaults/src/index';
 import { ParseExpectedToolResult, VerifyNavigationEvidence } from '../../../scripts/fixtures/pb03-tool-result.mjs';
 

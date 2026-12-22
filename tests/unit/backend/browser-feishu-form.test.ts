@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FeishuSelectEnrichmentScript, FeishuSelectOptionsExpression, FeishuSelectValueScript } from '../../../apps/backend/src/electron/backend/browser-feishu-form';
-import { FormRetainedValuesExpression } from '../../../apps/backend/src/electron/backend/browser-form-driver';
-import { BrowserFormReviewService } from '../../../apps/backend/src/electron/backend/browser-form-review';
-import { EncodedFormFieldPrefix, FormFields, type FormFillOperation } from '../../../apps/backend/src/electron/backend/browser-form-service';
+import { FeishuSelectEnrichmentScript, FeishuSelectOptionsExpression, FeishuSelectValueScript } from '../../../apps/backend/src/modules/browser/adapters/browser-feishu-form';
+import { FormRetainedValuesExpression } from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
+import { BrowserFormReviewService } from '../../../apps/backend/src/modules/browser/application/browser-form-review';
+import { EncodedFormFieldPrefix, FormFields, type FormFillOperation } from '../../../apps/backend/src/modules/browser/application/browser-form-service';
 
 class Element {
   isConnected = true;

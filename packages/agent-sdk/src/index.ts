@@ -4,6 +4,8 @@ export type { ResumeData, ResumeTemplateId } from './resume';
 export type { ModuleManifest, SlotName } from './manifest';
 export { SlotToModuleKey } from './modules';
 export { JobLibraryReadLimits } from './tools';
+export { BrowserFormSourceFieldValues } from './browser-form';
+export type { BrowserFormSourceField } from './browser-form';
 export type { AgentModules, CompactionModule, ContextBuilderModule, InteractionModule, ModelProviderModule, ObservabilityModule, ProviderRequestSnapshot, ProviderRecoveryEvent, SessionContextSnapshot, SessionContextSource, ToolsModule } from './modules';
 export type { AgentStreamEvent } from './events';
 export type { ProviderAmount, ProviderQuotaWindow, ProviderAccountUsage, ProviderUsageSnapshot } from './provider-usage';
@@ -12,7 +14,7 @@ export type { ConversationActivity, ConversationPart, ConversationPresentation, 
 export type { GoalProgress, KernelCheckpoint, KernelGoalDecision, KernelHookCandidate, KernelRunFunction, KernelRunHooks, KernelRunInput, KernelRunResult } from './kernel';
 export { DropOldestTurnGroups, IsRuntimeContextMessage, IsUserTurn, KeepRecentTurnGroups, SplitTurnGroups } from './turn-group';
 export type {
-  BossContactPort, BrowserActionProposal, BrowserAutomationPort, BrowserEngine, BrowserTaskGrantSnapshot, BrowserToolName, FileReadPort, JobCollectionCandidate, JobCollectionFilters, JobCollectionPort, JobCollectionQuery, JobSearchPort, ProfileWritePort, RegisteredAgentTool, ResumeReadPort, ResumeWritePort,
+  BossContactPort, BrowserActionProposal, BrowserAutomationPort, BrowserEngine, BrowserToolName, FileReadPort, JobCollectionCandidate, JobCollectionFilters, JobCollectionPort, JobCollectionQuery, JobSearchPort, ProfileWritePort, RegisteredAgentTool, ResumeReadPort, ResumeWritePort,
   JobLibraryPort, SkillReadPort, ToolContext, ToolLedgerPort, ToolPorts, UrlReadPort,
 } from './tools';
 export type {

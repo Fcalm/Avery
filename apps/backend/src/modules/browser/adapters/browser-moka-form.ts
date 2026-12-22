@@ -1,5 +1,5 @@
 import { BrowserDateAdapters } from './browser-date-adapters';
-import type { FormFillOperation } from './browser-form-service';
+import type { FormFillOperation } from '../domain/form-model';
 
 /** Moka 的 input 常只是搜索词；已选项位于 display span，年月范围则由两组独立下拉组成。 */
 export const MokaFormValueScript = `
@@ -30,9 +30,15 @@ export const MokaFormEnrichmentScript = `
     if (element.hasAttribute('data-avery-form-semantic')) return;
     preserve(element, 'aria-label');
     if (custom) { preserve(element, 'role'); element.setAttribute('role', 'combobox'); }
+    const field=element.closest(moka.field);
+    const dateComponents=element.tagName==='SPAN'&&element.parentElement?.matches(moka.range)?[...element.querySelectorAll(moka.select)]:[];
+    const countryCode=!custom&&/手机号码/.test(label)?field?.querySelector(moka.select):null;
+    const components=dateComponents.length===2?dateComponents:countryCode?[countryCode,element]:[element];
     element.setAttribute('aria-label', encodedName(element, label, true, {
       ...mokaContext(element), v: custom ? Boolean(mokaSelectedValue(element)) : String(element.value || '').trim().length > 0,
       t: 'moka',
+      cu:components.map(identityOf),
+      dp: element.matches(moka.dayField) ? 'yearMonth' : undefined,
       d: Boolean(element.disabled || element.getAttribute('aria-disabled') === 'true' || element.querySelector('input:disabled,select:disabled')),
     }));
     element.setAttribute('data-avery-form-semantic', custom ? 'custom-select' : 'label');
@@ -55,6 +61,7 @@ export const MokaFormEnrichmentScript = `
     if (range) {
       const edges = [...range.children].filter((child) => child.tagName === 'SPAN' && child.querySelectorAll(moka.select).length === 2);
       if (edges.length === 2) edges.forEach((edge, index) => mokaMark(edge, index === 0 ? '开始时间' : '结束时间', true));
+      else if(edges.length===1&&/毕业(?:时间|日期)/.test(rawTitle))mokaMark(edges[0],rawTitle,true);
       for (const input of range.querySelectorAll('input')) mokaAuxiliary(input);
       continue;
     }

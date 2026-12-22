@@ -1,7 +1,8 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { BrowserFormDriver, DynamicOptionMatch, DynamicSelectionVerificationExpression } from '../../../apps/backend/src/electron/backend/browser-form-driver';
-import { FormValuesMatch, type FormFillOperation } from '../../../apps/backend/src/electron/backend/browser-form-service';
+import { BrowserFormDriver, DynamicOptionMatch, DynamicSelectionVerificationExpression } from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
+import { FormFields, type FormFillOperation } from '../../../apps/backend/src/modules/browser/application/browser-form-service';
+import { FormValuesMatch } from '../../../apps/backend/src/modules/browser/domain/form-values';
 
 const operation = (overrides: Partial<FormFillOperation> = {}): FormFillOperation => ({
   kind: 'custom_select', key: 'politicalStatus', concept: 'personal.politicalStatus', ref: '@e1',
@@ -10,6 +11,21 @@ const operation = (overrides: Partial<FormFillOperation> = {}): FormFillOperatio
 });
 
 describe('浏览器字段值完整性', () => {
+  it('民族字典仍在加载时不向搜索框写值，不尝试选择或确认',async()=>{
+    const commands:string[][]=[];
+    const metadata={role:'combobox',name:'民族',adapter:'beisen',nodeIdentity:'doc:1',currentValue:'',valueLength:0};
+    const field=FormFields({e1:metadata})[0]!;
+    const driver=new BrowserFormDriver({pageRevision:()=>1,delay:async()=>{},runCommand:async(command)=>{
+      commands.push(command);
+      const expression=command[0]==='eval'?Buffer.from(command[2]!,'base64').toString('utf8'):'';
+      return {success:true,data:{result:expression.includes('constant_options_loading')?{ready:false,reason:'constant_options_loading'}:{}}};
+    }});
+    driver.InspectForm=async()=>({success:true,data:{refs:{e1:metadata}}});
+    await expect(driver.ExecuteCustomSelect(operation({key:'ethnicity',concept:field.semantic.concept,label:'民族',value:'汉族',adapter:'beisen',targetNodeIdentity:'doc:1'}),{}))
+      .rejects.toMatchObject({code:'BROWSER_FORM_MENU_NOT_READY',message:expect.stringContaining('constant_options_loading')});
+    expect(commands.filter(command=>command[0]==='click')).toEqual([['click','@e1']]);
+    expect(commands.some(command=>command[0]==='fill')).toBe(false);
+  });
   it('候选已限定弹层时，页面上同名按钮不能冒充选项', () => {
     const refs = { e1: { role: 'button', name: '党员' }, e2: { role: 'button', name: '__avery_dynamic_option__:预备党员' } };
     expect(DynamicOptionMatch({ refs, optionObservation: { scoped: true } }, 'politicalStatus', '党员', new Set())).toBeUndefined();

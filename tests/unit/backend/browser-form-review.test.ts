@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { BuildFormFacts, FormFields, type FormField } from '../../../apps/backend/src/electron/backend/browser-form-service';
-import { BrowserFormReviewService, OperationValueMatches } from '../../../apps/backend/src/electron/backend/browser-form-review';
-import { BrowserFormDriver, DynamicOptionMatch, FormRetainedValuesExpression } from '../../../apps/backend/src/electron/backend/browser-form-driver';
+import { BuildFormFacts, FormFields, type FormField } from '../../../apps/backend/src/modules/browser/application/browser-form-service';
+import { BrowserFormReviewService, OperationValueMatches } from '../../../apps/backend/src/modules/browser/application/browser-form-review';
+import { BrowserFormDriver, DynamicOptionMatch, FormRetainedValuesExpression } from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
 
 const url = 'https://example.com/apply';
 const fields = () => FormFields({
   e1: { role: 'textbox', name: '姓名', currentValue: '', valueLength: 0, nodeIdentity: 'doc:1' },
   e2: { role: 'textbox', name: '紧急联系电话', currentValue: '', valueLength: 0, nodeIdentity: 'doc:2' },
-  e3: { role: 'textbox', name: '实践名称', section: '在校实践', currentValue: '', valueLength: 0, recordIndex: 0, nodeIdentity: 'doc:3' },
-  e4: { role: 'textbox', name: '实践描述', section: '在校实践', currentValue: '', valueLength: 0, recordIndex: 0, nodeIdentity: 'doc:4' },
+  e3: { role: 'textbox', name: '项目名称', section: '项目经历', currentValue: '', valueLength: 0, recordIndex: 0, nodeIdentity: 'doc:3' },
+  e4: { role: 'textbox', name: '项目描述', section: '项目经历', currentValue: '', valueLength: 0, recordIndex: 0, nodeIdentity: 'doc:4' },
 }, 1);
 const sources = { resume: { id: 'r1', name: '求职简历', content: '**范炜乾** | 13724908557 | test@example.com\n\n## 项目经历\n\n### Avery\n\n项目简介：为求职提供辅助的应用。\n\n### Agentic RAG\n\n项目简介：企业知识问答助手。' } };
 type Preview = { continuationId: string; fields: Array<{fieldId: string; label: string; suggestedFactId?: string}>; facts: Array<{factId: string; concept: string; value: string}>; sources: Array<{sourceId: string}> };
@@ -17,6 +17,67 @@ function Preview(service: BrowserFormReviewService, f = fields(), s: Record<stri
 }
 
 describe('表单事实提取与填写前审阅', () => {
+  it('拒绝用内部标识的短词相似度关联姓名和性别', () => {
+    const fields = FormFields({
+      first: { role:'textbox', name:'Organization Name', fieldName:'item.name' },
+      second: { role:'textbox', name:'Competition Awards', fieldName:'competitionsExp' },
+      third: { role:'textbox', name:'Phone Number' },
+    });
+    const service=new BrowserFormReviewService();
+    const plan=Preview(service,fields,{profiles:[{id:'personal',title:'资料',category:'application',
+      content:'[个人信息]\n姓名：张三\n性别：女\n手机号码：13000000000'}]});
+    expect(fields.map(field=>field.semantic.concept)).toEqual(['unknown','unknown','personal.phone']);
+    expect(plan.fields.map(field=>Boolean(field.suggestedFactId))).toEqual([false,false,true]);
+    expect(() => service.Compile(plan.continuationId,[{fieldId:'f2',factId:plan.facts.find(f=>f.concept==='personal.gender')!.factId}],fields,1,url,2))
+      .toThrow('Personal facts require a matching field label');
+  });
+
+  it('同名的证明人字段不会获取申请人的姓名和联系电话', () => {
+    const fields = FormFields({
+      applicant: { role:'textbox', name:'姓名', section:'个人信息' },
+      reference: { role:'textbox', name:'姓名', section:'资料证明人' },
+      referencePhone: { role:'textbox', name:'联系电话', section:'资料证明人' },
+    });
+    const service = new BrowserFormReviewService();
+    const plan = Preview(service, fields, sources);
+    expect(fields.map(field=>[field.context.section,field.semantic.concept])).toEqual([
+      ['personal','personal.name'], ['reference','unknown'], ['reference','unknown'],
+    ]);
+    expect(plan.fields.map(field=>Boolean(field.suggestedFactId))).toEqual([true,false,false]);
+  });
+
+  it('结构化简历完整保留来源经历边界，两端时间一起审阅与执行', () => {
+    const fields=FormFields({
+      start:{role:'combobox',name:'Start Date',section:'Education',dateRangeId:'record-dates',dateRangeEdge:'start'},
+      end:{role:'combobox',name:'End Date',section:'Education',dateRangeId:'record-dates',dateRangeEdge:'end'},
+    });
+    const structured={resume:{id:'resume',content:'',data:{version:1,mode:'structured',
+      personal:{name:'张三',phone:'13000000000',email:'candidate@example.com',github:'https://github.com/candidate'},
+      education:[{school:'大学',degree:'本科',major:'软件工程',start:'2022-09',end:'2026-06'}],
+      work:[],projects:[],sections:[],
+    }}};
+    const service=new BrowserFormReviewService();
+    const getSelections=(p:Preview)=>fields.map((field,i)=>({fieldId:`f${i+1}`,factId:p.facts.find(f=>f.concept===field.semantic.concept)!.factId}));
+    const p=Preview(service,fields,structured);
+    expect(BuildFormFacts(structured).facts).toHaveLength(9);
+    expect(service.Compile(p.continuationId,getSelections(p).slice(0,1),fields,1,url,2)).toMatchObject({
+      operations:[],skipped:[{reason:'date_range_requires_both_values'}],
+    });
+    const both=Preview(service,fields,structured);
+    expect(service.Compile(both.continuationId,getSelections(both),fields,2,url,3).operations).toMatchObject([
+      {kind:'custom_date',dateRange:{id:'record-dates',start:'2022-09',end:'2026-06'}},
+      {kind:'custom_date',dateRange:{id:'record-dates',start:'2022-09',end:'2026-06'}},
+    ]);
+  });
+
+  it('补充信息保留结构化简历中每个自定义分区的标题和正文', () => {
+    const supplement = BuildFormFacts({resume:{id:'resume',data:{version:1,mode:'structured',
+      personal:{name:'张三',phone:'',email:'',github:''}, education:[],work:[],projects:[],
+      sections:[{title:'专业技能',items:['数据分析']},{title:'个人素养',items:['持续复盘']}],
+    }}}).facts.find(fact=>fact.key==='supplementalInfo');
+    expect(supplement).toMatchObject({value:'专业技能\n数据分析\n\n个人素养\n持续复盘',section:'personal'});
+    expect(FormFields({summary:{role:'textbox',name:'自我评价或其他补充信息'}})[0].semantic.concept).toBe('personal.supplementalInfo');
+  });
   it('同一学历和结束年月可以同时填写个人教育汇总与同一条教育经历', () => {
     const service = new BrowserFormReviewService();
     const f = FormFields({
@@ -96,7 +157,7 @@ describe('表单事实提取与填写前审阅', () => {
 
   it('明确标题不被邻居替换，最高学位与最高学历保持不同语义', () => {
     const result=FormFields({e1:{role:'combobox',name:'成绩排名',section:'教育经历',nearbyTexts:['学校名称','专业名称']},e2:{role:'combobox',name:'最高学位',nearbyTexts:['最高学历']}},1);
-    expect(result[0].semantic.concept).toBe('unknown');
+    expect(result[0].semantic.concept).toBe('education.ranking');
     expect(result[1].semantic.concept).toBe('education.degree');
   });
 

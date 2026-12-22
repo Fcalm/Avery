@@ -1,3 +1,5 @@
+import type { BrowserDateAdapterId } from '../domain/browser-model';
+
 /** 已验证的 ATS 日期组件特征；新增 ATS 时在此登记，不按企业域名单独维护填写脚本。 */
 export const BrowserDateAdapters = {
   feishu: {
@@ -37,9 +39,7 @@ export const BrowserDateAdapters = {
     dayField: 'label.day_info',
     calendar: '[class*="sd-panal-menu-wrapper-"]',
   },
-} as const;
-
-export type BrowserDateAdapterId = keyof typeof BrowserDateAdapters;
+} as const satisfies Record<BrowserDateAdapterId, { domains: readonly string[]; signature: string } & Record<string, string | readonly string[]>>;
 
 /**
  * 在当前文档就地选择适配器，不保存跨页面的 ATS 缓存，也不增加浏览器往返。

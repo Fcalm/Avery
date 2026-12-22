@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { CreateFormFillPlan, FormFields, type FormFillOperation } from '../../../apps/backend/src/electron/backend/browser-form-service';
-import { BrowserFormDriver, DynamicSelectionVerificationExpression, MatchingDynamicFormFields } from '../../../apps/backend/src/electron/backend/browser-form-driver';
+import { CreateFormFillPlan, FormFields, type FormFillOperation } from '../../../apps/backend/src/modules/browser/application/browser-form-service';
+import { BrowserFormDriver, DynamicSelectionVerificationExpression, MatchingDynamicFormFields } from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
 
 const profiles = [{ id: 'education', category: 'education', title: '教育经历', content: '[教育经历]\n开始时间：2023-09\n结束时间：2027-06' }];
 

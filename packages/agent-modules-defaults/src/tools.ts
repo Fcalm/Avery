@@ -1,7 +1,7 @@
 import Ajv from 'ajv';
 import { createHash, randomUUID } from 'node:crypto';
-import { AgentSdkContractVersion, JobLibraryReadLimits } from '@avery/agent-sdk';
-import { CreateAgentResumeDataJsonSchema, ParseAgentResumeData, ResumeDataToText } from '@avery/contracts';
+import { AgentSdkContractVersion, JobLibraryReadLimits, BrowserFormSourceFieldValues } from '@avery/agent-sdk';
+import { CampusJobCollectionTimeoutMs, CreateAgentResumeDataJsonSchema, CreateProfileContentJsonSchema, ParseAgentResumeData, ProfileCategoryValues, ResumeDataToText } from '@avery/contracts';
 import type {
   BrowserActionProposal, BrowserToolName, JobLibraryPort, RegisteredAgentTool, ToolCallFragment, ToolContext, ToolExecutionResult, ToolLedgerEntry,
   ToolReceipt, ToolsModule,
@@ -417,7 +417,10 @@ function BuildRegistry(): RegisteredAgentTool[] {
   );
   const RefParameters = {
     type: 'object',
-    properties: { ref: { type: 'string', pattern: '^@e[0-9]+$' }, pageRevision: { type: 'integer', minimum: 1 } },
+    properties: {
+      ref: { type: 'string', pattern: '^@e[0-9]+$', description: 'Exact element ref from the latest BrowserSnapshot.' },
+      pageRevision: { type: 'integer', minimum: 1, description: 'Current revision returned with that snapshot, including delta or unchanged results.' },
+    },
     required: ['ref', 'pageRevision'],
     additionalProperties: false,
   };
@@ -430,16 +433,16 @@ function BuildRegistry(): RegisteredAgentTool[] {
   registry.push(
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserNavigate', 'Navigate the Avery task tab to an http/https URL using the browser selected by the host. Special protocols and URLs with embedded credentials are rejected. A personal browser may open public or user-accessible internal recruitment pages, but the tool cannot inspect other personal tabs.', { type: 'object', properties: { url: { type: 'string', maxLength: 2048 } }, required: ['url'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserNavigate', 'Navigate the Avery task tab to an http/https URL. For a navigation followed by observation, call BrowserRunScript with navigate and snapshot in one batch. Special protocols and URLs with embedded credentials are rejected. A personal browser may open public or user-accessible internal recruitment pages, but the tool cannot inspect other personal tabs.', { type: 'object', properties: { url: { type: 'string', maxLength: 2048 } }, required: ['url'], additionalProperties: false }),
       // 首次导航包含隔离 Electron 与 CLI 后台进程冷启动，不能套用已热启动页面动作的 30 秒预算。
       timeoutMs: 120_000,
       sideEffect: 'none', risk: 'low', confirmation: 'never', idempotency: 'not_needed',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserWorkspace', 'Manage the current task workspace. Use open, handoff, resume, close, or keep. Handoff and resume can wait for the user. Keep retains the pages at completion. The host determines the browser and workspace identity.', {
+      definition: CreateDefinition('BrowserWorkspace', 'Manage the ego lite task workspace. Use to open, hand off, resume, retain or close the workspace. Use BrowserSwitchTab to switch tabs.', {
         type: 'object', properties: {
-          action: { type: 'string', enum: ['open', 'handoff', 'resume', 'close', 'keep'] },
+          action: { type: 'string', enum: ['open', 'handoff', 'resume', 'close', 'keep'], description: 'handoff waits for the user. resume reclaims the workspace and requires a fresh snapshot. keep retains pages at completion.' },
           instruction: { type: 'string', maxLength: 300, description: 'User-facing instruction for handoff.' },
         }, required: ['action'], additionalProperties: false,
       }),
@@ -464,34 +467,35 @@ function BuildRegistry(): RegisteredAgentTool[] {
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserClick', 'Click an element ref from the latest BrowserSnapshot. Submission, sending, authorization, deletion, withdrawal, or agreement actions may require confirmation.', RefParameters),
+      definition: CreateDefinition('BrowserClick', 'Click an element ref from the latest BrowserSnapshot. For a known click followed by observation, call BrowserRunScript with click and snapshot in one batch. Submission, sending, authorization, deletion, withdrawal, or agreement actions may require confirmation.', RefParameters),
       sideEffect: 'external_action', risk: 'medium', confirmation: 'scenario_policy', idempotency: 'required',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserFill', 'Clear and fill an input element from the latest BrowserSnapshot.', { type: 'object', properties: { ...RefParameters.properties, text: { type: 'string', maxLength: 20000 } }, required: ['ref', 'pageRevision', 'text'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserFill', 'Clear and fill one text input. Use when the target field and replacement text are known from the latest snapshot.', { type: 'object', properties: { ...RefParameters.properties, text: { type: 'string', maxLength: 20000, description: 'Full replacement text. An empty string clears the field.' } }, required: ['ref', 'pageRevision', 'text'], additionalProperties: false }),
       sideEffect: 'external_action', risk: 'medium', confirmation: 'scenario_policy', idempotency: 'required',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserFillForm', 'Two-phase form filling after resume upload/parsing when a resume attachment is required. First call mode:plan (default) with profileIds and/or useBoundResume:true. It only inspects and returns fields, values, facts and source evidence. Review sources, then execute with continuationId and selections. Select factId, or sourceId + exact quote + contained value + canonical field. Normally fills selected empty fields. After a tracked purpose:resume upload, source_reviewed parser values may be corrected; restore_only pre-upload fields can only retain or restore their original value. restoreFactId is restricted to its original field. Pending parsing blocks writes. Never invent facts, cross records, use DOM indexes, upload, accept agreements, or submit. Replan after execution/structure changes, then BrowserValidateForm. Failed custom selects return observedOptions, requestedValue and selectedPath; assess these before reopening controls. These are visible candidates, not a guaranteed full catalog or new user facts.', {
+      definition: CreateDefinition('BrowserFillForm', 'Plan and fill multiple form fields using authorized sources. Use plan to review the sources, then execute the selected fields. filledCount reports verified writes. Source-backed repeatable records may first be added empty: completionScope=structure_preparation_only requires a new plan with continuationId before filling. extraction reports logical fields and observed component units separately. Values that cannot uniquely match observed options remain unchanged and appear in pendingConfirmation; ask the user to confirm them instead of guessing.', {
         type: 'object',
         properties: {
-          mode: { type: 'string', enum: ['plan', 'execute'] },
-          profileIds: { type: 'array', minItems: 1, maxItems: 20, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 200 } },
-          useBoundResume: { type: 'boolean' },
-          continuationId: { type: 'string', pattern: '^form-[a-f0-9-]+$', maxLength: 80 },
+          mode: { type: 'string', enum: ['plan', 'execute'], default: 'plan', description: 'plan reads without writing. execute applies reviewed selections once.' },
+          profileIds: { type: 'array', minItems: 1, maxItems: 20, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 200 }, description: 'Source profile ids from ReadProfile, for an initial plan.' },
+          useBoundResume: { type: 'boolean', description: 'Use the resume bound by ReadResume as a source.' },
+          continuationId: { type: 'string', pattern: '^form-[a-f0-9-]+$', maxLength: 80, description: 'Exact plan handle. Replan after execution or page structure changes before selecting remaining fields.' },
           selections: {
             type: 'array', maxItems: 100,
+            description: 'Fields to fill from this plan. Omitted fields stay unchanged.',
             items: {
               type: 'object',
               properties: {
-                fieldId: { type: 'string', pattern: '^f[1-9][0-9]*$', maxLength: 20 },
-                factId: { type: 'string', pattern: '^s[1-9][0-9]*$', maxLength: 20 },
-                sourceId: { type: 'string', pattern: '^d[1-9][0-9]*$', maxLength: 20 },
-                quote: { type: 'string', minLength: 1, maxLength: 20000 },
-                value: { type: 'string', minLength: 1, maxLength: 20000 },
-                field: { type: 'string', enum: ['idNumber', 'idType', 'phone', 'email', 'name', 'gender', 'birthDate', 'nationality', 'nativePlace', 'ethnicity', 'residence', 'hukou', 'workYears', 'politicalStatus', 'maritalStatus', 'school', 'major', 'educationType', 'degreeLevel', 'degree', 'company', 'position', 'department', 'companyNature', 'companySize', 'annualSalary', 'workDescription', 'projectName', 'projectRole', 'projectDescription', 'projectResponsibility', 'startDate', 'endDate', 'targetRole', 'targetProvince', 'targetCity', 'targetCategory', 'targetFunction', 'salary', 'availability', 'informationSource', 'workMode', 'jobSeekingType', 'acceptTransfer', 'acceptGlobalAssignment', 'emergencyContactName', 'emergencyContactPhone'] },
+                fieldId: { type: 'string', pattern: '^f[1-9][0-9]*$', maxLength: 20, description: 'Target fieldId from the current plan.' },
+                factId: { type: 'string', pattern: '^s[1-9][0-9]*$', maxLength: 20, description: 'Plan factId, or this target field\'s restoreFactId value. Alternative to source-backed extraction.' },
+                sourceId: { type: 'string', pattern: '^d[1-9][0-9]*$', maxLength: 20, description: 'Plan source document id for extraction.' },
+                quote: { type: 'string', minLength: 1, maxLength: 20000, description: 'Exact source quote identifying one record.' },
+                value: { type: 'string', minLength: 1, maxLength: 20000, description: 'Value contained in the quote.' },
+                field: { type: 'string', enum: [...BrowserFormSourceFieldValues] },
               },
               required: ['fieldId'],
               oneOf: [
@@ -512,37 +516,52 @@ function BuildRegistry(): RegisteredAgentTool[] {
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserValidateForm', 'Read actual retained form values and compare them with Agent-reviewed source selections. Month-only sources compare year and month; supported enum synonyms share the filling rules. Returns fieldChecks and businessValid separately from browser-native valid. Unknown values or missing targets are unverified, never success. Never claim all checks matched when businessValid is false or null. Native validity cannot establish source semantics or application completeness. Read-only; never submits.', EmptyParameters),
+      definition: CreateDefinition('BrowserValidateForm', 'Read actual retained form values and compare them with Agent-reviewed sources. Date precision, enum synonyms and region path evidence share the filling rules. Returns fieldChecks and businessValid separately from browser-native valid. Unmapped source choices are needs_confirmation; missing evidence is unverified. Never claim all checks matched when businessValid is false or null. Native validity cannot establish source semantics or application completeness. Refreshes source-based red highlights and separate yellow confirmation hints. unfilledFieldCount counts red fields; pendingConfirmationCount and referenceSkippedFieldCount are separate. unresolvedFieldCount includes all three categories, including fields omitted by reference highlight rules. Does not change form values or submit.', EmptyParameters),
       sideEffect: 'none', risk: 'low', confirmation: 'never', idempotency: 'not_needed',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserSelect', 'Select a value in a dropdown from the latest BrowserSnapshot.', { type: 'object', properties: { ...RefParameters.properties, value: { type: 'string', maxLength: 2000 } }, required: ['ref', 'pageRevision', 'value'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserSelect', 'Choose an option in a native select control. Use when the control and target option are known from the latest snapshot.', { type: 'object', properties: { ...RefParameters.properties, value: { type: 'string', maxLength: 2000, description: 'Observed native option value or exact displayed label.' } }, required: ['ref', 'pageRevision', 'value'], additionalProperties: false }),
       sideEffect: 'external_action', risk: 'medium', confirmation: 'scenario_policy', idempotency: 'required',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserSetChecked', 'Set the checked state of a checkbox or radio element from the latest BrowserSnapshot.', { type: 'object', properties: { ...RefParameters.properties, checked: { type: 'boolean' } }, required: ['ref', 'pageRevision', 'checked'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserSetChecked', 'Set the checked state of a checkbox or radio element from the latest BrowserSnapshot.', { type: 'object', properties: { ...RefParameters.properties, checked: { type: 'boolean', description: 'Desired final checked state, not a toggle instruction.' } }, required: ['ref', 'pageRevision', 'checked'], additionalProperties: false }),
       sideEffect: 'external_action', risk: 'medium', confirmation: 'scenario_policy', idempotency: 'required',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserPressKey', 'Press one allowed browser key. Under fully_trusted, no confirmation is required, including Enter; other modes follow the browser confirmation policy. Enter may trigger an external action. Enter immediately after a successful BrowserFill may return referencesPreserved:true, allowing the next already-observed input to be filled without another snapshot. Otherwise obtain a fresh snapshot before using refs.', { type: 'object', properties: { key: { type: 'string', enum: ['Enter', 'Tab', 'Escape', 'Space', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'] } }, required: ['key'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserPressKey', 'Press one allowed browser key. In interactive fully_trusted, no confirmation is required, including Enter. Enter may trigger an external action and requires takeover during scheduled runs. Enter immediately after a successful BrowserFill may return referencesPreserved:true, allowing the next already-observed input to be filled without another snapshot. Otherwise obtain a fresh snapshot before using refs.', { type: 'object', properties: { key: { type: 'string', enum: ['Enter', 'Tab', 'Escape', 'Space', 'PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'] } }, required: ['key'], additionalProperties: false }),
       sideEffect: 'external_action', risk: 'medium', confirmation: 'scenario_policy', idempotency: 'required',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserUploadFile', 'Upload a Host-authorized fileId to a file input from the latest BrowserSnapshot. For an ATS resume, set purpose:resume BEFORE form filling: the Host records the current form, uploads once and observes parsing/field stability. uploaded:true alone is not parsing completion. If readyForFill:false, use BrowserWait(kind:resume_parse,value:settled), never re-upload just to wait. completionObserved:false means only an observed quiet window. Afterwards request a new FillForm plan to review parser output and protect/restore pre-upload values. Other attachments use purpose:attachment. Use only authorized attachment IDs or the exact fileId returned by ExportResumeFile, never inferred paths. fully_trusted requires no confirmation; other modes follow current policy. File authorization always applies.', { type: 'object', properties: { ...RefParameters.properties, fileId: { type: 'string', maxLength: 1000 }, purpose:{type:'string',enum:['resume','attachment']} }, required: ['ref', 'pageRevision', 'fileId'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserUploadFile', 'Upload an authorized file to a page file input. Use when the site requires an attachment, specifying purpose=resume for a resume upload.', {
+        type: 'object', properties: {
+          ...RefParameters.properties,
+          fileId: { type: 'string', minLength: 1, maxLength: 1000, description: 'Exact authorized attachment path or fileId returned by ExportResumeFile.' },
+          purpose: { type: 'string', enum: ['resume', 'attachment'], description: 'resume tracks parsing and pre-upload values. If readyForFill is false, wait with resume_parse before filling.' },
+        }, required: ['ref', 'pageRevision', 'fileId'], additionalProperties: false,
+      }),
       timeoutMs: 60_000, sideEffect: 'external_action', risk: 'high', confirmation: 'scenario_policy', idempotency: 'required',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserWait', 'Wait for one bounded browser condition. kind=resume_parse with value=settled resumes observation of an existing tracked resume upload without uploading again; inspect readyForFill and parseStatus. kind=load accepts load/domcontentloaded/networkidle. Other kinds use a selector, text or URL pattern. Arbitrary JavaScript is unsupported.', { type: 'object', properties: { kind: { type: 'string', enum: ['selector', 'text', 'url', 'load', 'resume_parse'] }, value: { type: 'string', maxLength: 2000 } }, required: ['kind', 'value'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserWait', 'Wait for a specified page condition or resume parsing state. Use when the next operation depends on that condition being met.', {
+        type: 'object', properties: {
+          kind: { type: 'string', enum: ['selector', 'text', 'url', 'load', 'resume_parse'] },
+          value: { type: 'string', minLength: 1, maxLength: 2000, description: 'CSS selector, text/URL substring, load state or settled for resume_parse.' },
+        }, required: ['kind', 'value'],
+        allOf: [
+          { if: { properties: { kind: { const: 'load' } } }, then: { properties: { value: { enum: ['load', 'domcontentloaded', 'networkidle'] } } } },
+          { if: { properties: { kind: { const: 'resume_parse' } } }, then: { properties: { value: { const: 'settled' } } } },
+        ], additionalProperties: false,
+      }),
       sideEffect: 'none', risk: 'low', confirmation: 'never', idempotency: 'not_needed',
     },
     {
       ...BrowserBase,
-      definition: CreateDefinition('BrowserSwitchTab', 'Switch to a tabId returned by BrowserSnapshot in the current browser session.', { type: 'object', properties: { tabId: { type: 'string', maxLength: 200 } }, required: ['tabId'], additionalProperties: false }),
+      definition: CreateDefinition('BrowserSwitchTab', 'Switch tabs within the current task browser. Use when the target tab has appeared in a snapshot. Use BrowserWorkspace to hand off or resume an ego lite workspace.', { type: 'object', properties: { tabId: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact tabId from the current task snapshot. Observe again after switching.' } }, required: ['tabId'], additionalProperties: false }),
       sideEffect: 'none', risk: 'low', confirmation: 'never', idempotency: 'not_needed',
     },
     {

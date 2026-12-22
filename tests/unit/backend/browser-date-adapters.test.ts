@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { BrowserAtsDetectionExpression, BrowserDateAdapterSelectionScript } from '../../../apps/backend/src/electron/backend/browser-date-adapters';
+import { BrowserAtsDetectionExpression, BrowserDateAdapterSelectionScript } from '../../../apps/backend/src/modules/browser/adapters/browser-date-adapters';
 
 /** 仅模拟识别用的类名匹配与祖先关系；ATS 路由执行生产脚本。 */
 class Element {

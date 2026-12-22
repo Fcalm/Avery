@@ -136,18 +136,23 @@ describe('浏览器工具 Harness', () => {
     expect(browser.Execute).not.toHaveBeenCalled();
   });
 
-  it('CronTask 个人浏览器授权失效时暂停并保留待接管会话', async () => {
-    const error = Object.assign(new Error('Authorize this CronTask again.'), { code: 'BROWSER_CRON_ACCESS_REQUIRED' });
-    const browser = { Prepare: vi.fn(async () => { throw error; }), Execute: vi.fn(), GetStatus: vi.fn(), ClearProfile: vi.fn(), ResetPageReferences: vi.fn(), Close: vi.fn() };
+  it.each([
+    { toolName: 'BrowserClick' as const, args: { ref: '@e1', pageRevision: 1 } },
+    { toolName: 'BrowserPressKey' as const, args: { key: 'Enter' } },
+  ])('无人值守 $toolName 遇到必须确认的动作时停止执行', async ({ toolName, args }) => {
+    const browser = {
+      Prepare: vi.fn(async () => Proposal({ toolName, canonicalArguments: args, forceConfirmation: true, risk: 'high' })),
+      Execute: vi.fn(),
+    };
     const base = CreateToolContext();
-    const context = CreateToolContext({ scenarioId: 'application', unattended: true, ports: { ...base.ports, browser } });
+    const context = CreateToolContext({ scenarioId: 'application', unattended: true, confirmationMode: 'fully_trusted', ports: { ...base.ports, browser } });
 
     const result = await CreateToolsModule(CreatePorts()).ExecuteToolCall({
-      id: 'cron-browser-expired', type: 'function', function: { name: 'BrowserSnapshot', arguments: '{}' },
+      id: 'cron-browser-confirmation', type: 'function', function: { name: toolName, arguments: JSON.stringify(args) },
     }, context);
 
     expect(result.disposition).toBe('pause');
-    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'BROWSER_CRON_ACCESS_REQUIRED' });
+    expect(JSON.parse(result.content)).toMatchObject({ ok: false, code: 'CONFIRMATION_REQUIRED' });
     expect(browser.Execute).not.toHaveBeenCalled();
   });
 

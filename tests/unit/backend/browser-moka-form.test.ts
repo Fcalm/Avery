@@ -1,8 +1,8 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { BrowserFormDriver, DynamicOptionMatch, DynamicSelectionVerificationExpression } from '../../../apps/backend/src/electron/backend/browser-form-driver';
-import { CreateFormFillPlan, FormFields, type FormFillOperation } from '../../../apps/backend/src/electron/backend/browser-form-service';
-import { MokaFormValueScript, MokaSearchOptionsWaitExpression } from '../../../apps/backend/src/electron/backend/browser-moka-form';
+import { BrowserFormDriver, DynamicOptionMatch, DynamicSelectionVerificationExpression } from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
+import { CreateFormFillPlan, FormFields, type FormFillOperation } from '../../../apps/backend/src/modules/browser/application/browser-form-service';
+import { MokaFormValueScript, MokaSearchOptionsWaitExpression } from '../../../apps/backend/src/modules/browser/adapters/browser-moka-form';
 
 function Metadata(label: string, overrides: Record<string, unknown> = {}) {
   return { role: 'combobox', name: '__avery_field__' + Buffer.from(JSON.stringify({ l: label, s: 'education', o: 0, t: 'moka', v: false, ...overrides })).toString('base64url') };

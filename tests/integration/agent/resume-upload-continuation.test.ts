@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
 import { CreateDefaultModules } from '../../../packages/agent-modules-defaults/src';
 import type { AgentMessage, AgentStreamEvent, BrowserActionProposal, BrowserAutomationPort, ModelCompletion } from '../../../packages/agent-sdk/src';
 

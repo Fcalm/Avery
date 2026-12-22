@@ -313,13 +313,13 @@ describe('agent-modules-defaults', () => {
     expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'UpdateResume')?.requiredResources).toEqual(['bound_resume']);
     expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'UpdateApplicationStatus')?.requiredResources).toEqual(['bound_resume']);
     expect((applicationDefinitions.find((tool) => tool.definition.function.name === 'UpdateApplicationStatus')?.definition.function.parameters.properties?.status as { enum?: string[] })?.enum).not.toContain('saved');
-    expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserWait')?.definition.function.description).toContain('domcontentloaded');
-    expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserUploadFile')?.definition.function.description).toContain('exact fileId returned by ExportResumeFile');
+    expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserWait')?.definition.function.parameters.properties?.value).toMatchObject({ description: expect.stringContaining('load state') });
+    expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserUploadFile')?.definition.function.parameters.properties?.fileId).toMatchObject({ description: expect.stringContaining('fileId returned by ExportResumeFile') });
     expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserScreenshot')?.definition.function.description).toContain('vision');
     expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserInspectForm')).toBeUndefined();
     expect(applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserValidateForm')?.sideEffect).toBe('none');
     const fillForm = applicationDefinitions.find((tool) => tool.definition.function.name === 'BrowserFillForm');
-    expect(fillForm?.definition.function.description).toContain('mode:plan');
+    expect(fillForm?.definition.function.parameters.properties?.mode).toMatchObject({ default: 'plan', enum: ['plan', 'execute'] });
     expect(fillForm?.timeoutMs).toBe(120_000);
     expect((fillForm?.definition.function.parameters.properties?.profileIds as { maxItems?: number })?.maxItems).toBe(20);
     expect((fillForm?.definition.function.parameters.properties?.selections as { maxItems?: number })?.maxItems).toBe(100);

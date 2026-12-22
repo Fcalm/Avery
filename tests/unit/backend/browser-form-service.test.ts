@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AgentBrowserError,
   BrowserFormService,
   CreateFormFillPlan,
   FormFields,
   type FormField,
   type FormValueType,
-} from '../../../apps/backend/src/electron/backend/browser-form-service';
+} from '../../../apps/backend/src/modules/browser/application/browser-form-service';
 import {
   BrowserFormDriver,
   DateEditorEnrichmentExpression,
@@ -15,7 +16,7 @@ import {
   DynamicSearchMatch,
   DynamicSelectionVerificationExpression,
   FormSemanticEnrichmentExpression,
-} from '../../../apps/backend/src/electron/backend/browser-form-driver';
+} from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
 
 function Field(input: {
   id: string;
@@ -360,6 +361,65 @@ describe('BrowserFormService 匹配阈值与等价值候选', () => {
 
     expect(expression).toContain('desiredGeographic.endsWith(selectedLeaf)');
     expect(expression).not.toContain('selected.length > 1');
+  });
+
+  it('通用按钮式下拉用已关闭控件的选中文字核验，忽略 button.value', () => {
+    const expression = DynamicSelectionVerificationExpression({
+      kind: 'custom_select', ref: '@e1', label: '实验室', key: 'lab', concept: 'education.lab',
+      occurrence: 0, value: '星辰实验室', targetNodeIdentity: 'doc:1',
+      sourceTitle: '教育经历', sourcePath: 'education.lab', strategy: 'agent',
+    }, ['星辰实验室']);
+    class Element {
+      innerText = '星辰实验室';
+      value = '';
+      expanded = false;
+      getAttribute(name: string) {
+        if (name === 'data-avery-form-key') return 'lab';
+        return name === 'aria-expanded' ? String(this.expanded) : '';
+      }
+      matches() { return false; }
+      querySelector() { return null; }
+    }
+    const trigger = new Element();
+    const evaluate = new Function('document', 'window', 'HTMLElement', `return ${expression}`);
+    const verify = () => evaluate(
+      { querySelectorAll: () => [trigger] },
+      { __averyFormIdentities: { nodes: new Map([[trigger, 'doc:1']]) } },
+      Element,
+    );
+    expect(verify()).toEqual({ filled: true });
+    trigger.expanded = true;
+    expect(verify()).toEqual({ filled: false });
+  });
+
+  it('日期区间输入后已自动提交时，用两端回读核实确认按钮失效的结果', async () => {
+    const writes = new Map<string, string>();
+    const dateRange = { id: 'range', start: '2023.09', end: '2027.06' };
+    const driver = new BrowserFormDriver({ pageRevision: () => 1, delay: async () => {}, runCommand: async command => {
+      if (command[0] === 'fill') writes.set(command[1], command[2]);
+      if (command[0] === 'click' && command[1] === '@e5') throw new AgentBrowserError('BROWSER_ARGUMENT_INVALID', 'Button is disabled.');
+      if (command[0] === 'eval') {
+        const expression = Buffer.from(command[2], 'base64').toString();
+        return { data: { result: expression.includes('const pairs = new Map()') ? 'YYYY-MM' : null } };
+      }
+      if (command[0] === 'snapshot' && command.includes('--form')) return { data: { refs: {
+        e1: { role: 'combobox', name: 'Start Date', section: 'Education', nodeIdentity: 'start', dateRangeId: 'range', dateRangeEdge: 'start', currentValue: writes.get('@e3') ?? '' },
+        e2: { role: 'combobox', name: 'End Date', section: 'Education', nodeIdentity: 'end', dateRangeId: 'range', dateRangeEdge: 'end', currentValue: writes.get('@e4') ?? '' },
+      } } };
+      if (command[0] === 'snapshot') return { data: { refs: {
+        e3: { role: 'textbox', name: '__avery_range_start__' },
+        e4: { role: 'textbox', name: '__avery_range_end__' },
+        e5: { role: 'button', name: '__avery_range_confirm__' },
+      } } };
+      return { success: true };
+    } });
+    const result = await driver.ExecuteCustomDate({
+      kind: 'custom_date', ref: '@e1', label: 'Start Date', key: 'startDate', concept: 'education.startDate',
+      occurrence: 0, value: dateRange.start, targetNodeIdentity: 'start', dateRange,
+      sourceTitle: '教育经历', sourcePath: 'education.startDate', strategy: 'agent',
+    }, {});
+    expect([...writes]).toEqual([['@e3', '2023-09'], ['@e4', '2027-06']]);
+    expect(result).toEqual({ filled: true });
   });
 
   it('北森日期弹层将年份入口、年份候选、月份候选和日期候选区分为稳定动作', () => {

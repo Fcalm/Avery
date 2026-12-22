@@ -7,10 +7,10 @@ import { join, resolve } from 'node:path';
 import { createConnection, createServer as createTcpServer } from 'node:net';
 import { promisify } from 'node:util';
 
-import { AgentBrowserRuntime } from '../apps/backend/dist/electron/backend/agent-browser-runtime.js';
-import { AgentHost } from '../apps/backend/dist/electron/backend/agent-host.js';
-import { BrowserExtensionBridge, BrowserExtensionManifestVersion, BrowserExtensionProtocolRevision } from '../apps/backend/dist/electron/backend/browser-extension-bridge.js';
-import { FormFields } from '../apps/backend/dist/electron/backend/browser-form-service.js';
+import { AgentBrowserRuntime } from '../apps/backend/dist/modules/browser/adapters/agent-browser-runtime.js';
+import { AgentHost } from '../apps/backend/dist/modules/agent/adapters/agent-host.js';
+import { BrowserExtensionBridge, BrowserExtensionManifestVersion, BrowserExtensionProtocolRevision } from '../apps/backend/dist/modules/browser/adapters/browser-extension-bridge.js';
+import { FormFields } from '../apps/backend/dist/modules/browser/application/browser-form-service.js';
 import { CreateDefaultModules } from '../packages/agent-modules-defaults/dist/index.js';
 import { BuildPb03PreflightEvidence, CanRestorePb03Pairing, ClassifyPb03Preflight, CreatePb03BrowserLaunchGuard, RestorePb03Pairing, WaitForPb03Handshake } from './fixtures/pb03-preflight.mjs';
 

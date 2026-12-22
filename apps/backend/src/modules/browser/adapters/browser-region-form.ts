@@ -1,4 +1,4 @@
-import { DynamicOptionPrefix } from './browser-form-service';
+import { DynamicOptionPrefix } from '../domain/form-markers';
 
 /** 北森地区菜单延迟加载且文字与圆点动作不同；仅在唯一、稳定的地区面板内暴露真实候选。 */
 export function BeisenRegionOptionsExpression(timeoutMs: number): string {
@@ -19,12 +19,12 @@ export function BeisenRegionOptionsExpression(timeoutMs: number): string {
         const rect=row.getBoundingClientRect();
         return [row.querySelector('.area-text-label')?.textContent?.trim(),rect.x,rect.y,rect.width,rect.height];
       }));
-      const busy=root?.getAttribute('aria-busy')==='true' || Boolean(root?.querySelector('[role="progressbar"],[aria-busy="true"]'));
+      const busy=root?.getAttribute('aria-busy')==='true' || [...root?.querySelectorAll('.psd_page-loading-mask,[role="progressbar"],[aria-busy="true"]')??[]].some(visible);
       const animating=root?.getAnimations({subtree:true}).some(a=>a.playState==='running'||a.pending);
       stable=rows.length && !busy && !animating && previous===signature ? stable+1 : 0;
       previous=signature;
       if(stable>=2) break;
-      if(Date.now()>=until) return {ready:false,scoped:true,reason:'region_options_not_ready',observedOptions:[]};
+      if(Date.now()>=until) return {ready:false,scoped:true,reason:busy?'region_options_loading':'region_options_not_ready',observedOptions:[]};
       await new Promise(resolve=>setTimeout(resolve,40));
     }while(true);
     const mark=(element,label,role)=>{

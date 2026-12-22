@@ -1,8 +1,8 @@
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BeisenRegionOptionsExpression } from '../../../apps/backend/src/electron/backend/browser-region-form';
-import { DynamicOptionMatch } from '../../../apps/backend/src/electron/backend/browser-form-driver';
-import { FormFields, EncodedFormFieldPrefix } from '../../../apps/backend/src/electron/backend/browser-form-service';
+import { BeisenRegionOptionsExpression } from '../../../apps/backend/src/modules/browser/adapters/browser-region-form';
+import { DynamicOptionMatch } from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
+import { FormFields, EncodedFormFieldPrefix } from '../../../apps/backend/src/modules/browser/application/browser-form-service';
 
 class Element {
   isConnected=true;
@@ -41,6 +41,14 @@ function Fixture(){
 afterEach(()=>vi.useRealTimers());
 
 describe('北森地区候选就绪与动作语义',()=>{
+  it('地区加载遮罩存在时不暴露上一批候选',async()=>{
+    vi.useFakeTimers();const f=Fixture();f.setRows(['广东省']);
+    const select=f.root.querySelectorAll.bind(f.root),mask=new Element();
+    f.root.querySelectorAll=selector=>selector.includes('psd_page-loading-mask')?[mask]:select(selector);
+    const flight=f.run(120);await vi.advanceTimersByTimeAsync(160);
+    expect(await flight).toMatchObject({ready:false,reason:'region_options_loading',observedOptions:[]});
+    expect(f.options[0]!.getAttribute('data-avery-dynamic-option')).toBeNull();
+  });
   it('Phoenix 字段的适配器身份进入正式字段模型，地区不是可自由录入的文本',()=>{
     const name=EncodedFormFieldPrefix+Buffer.from(JSON.stringify({l:'籍贯',t:'beisen',j:'doc:region'})).toString('base64url');
     expect(FormFields({e1:{role:'combobox',name}},1)[0].interaction).toMatchObject({adapter:'beisen',kind:'cascader',editable:false,requiresCommit:true});

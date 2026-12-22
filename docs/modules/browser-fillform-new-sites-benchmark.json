@@ -1,0 +1,794 @@
+{
+  "date": "2026-12-12",
+  "scope": "Authorized ATSX Feishu, Moka, and regression of original Beisen samples. No application submitted.",
+  "counting": "Logical fields, observed constituent controls, semantic recognition, verified writes, and source checks are distinct. Matching counts do not prove equal cloud matching sets. Reference reportedFilled is not proof of retained values.",
+  "source": "Independent source audit uses the original 126-field snapshot. Ambiguous options remain pending.",
+  "validation": {
+    "vitestPassed": 1792,
+    "vitestSkipped": 2,
+    "fullBuild": "passed",
+    "originalDirectoryFullBuild": "passed"
+  },
+  "baseline": {
+    "feishu": {
+      "identified": 28,
+      "matched": 28,
+      "reportedFilled": 21,
+      "reportedUnfilled": 7,
+      "redLabels": [
+        "意向城市",
+        "公司名称",
+        "职位名称",
+        "起止时间",
+        "描述",
+        "自我评价"
+      ],
+      "elapsedMs": 19372
+    },
+    "moka": {
+      "identified": 24,
+      "matched": 20,
+      "reportedFilled": 20,
+      "reportedUnfilled": 4,
+      "redLabels": [
+        "校招面试站点",
+        "推荐码",
+        "最高学历学校所在省份/地区",
+        "学科类目"
+      ],
+      "elapsedMs": 13070.300000190735
+    }
+  },
+  "verification": {
+    "feishu": {
+      "site": "feishu",
+      "phase": "feishu-original-final",
+      "extraction": {
+        "businessFieldCount": 28,
+        "identifiedFieldCount": 28,
+        "matchedFieldCount": 28
+      },
+      "deterministicallyFillable": 21,
+      "sourceMatched": 21,
+      "pending": 0,
+      "allSourceValuesMatched": true,
+      "verifiedWrites": 21,
+      "elapsedMs": 12573.498499999754,
+      "unresolved": 7,
+      "unmatchedSourceFields": []
+    },
+    "moka": {
+      "site": "moka",
+      "phase": "moka-original-final",
+      "extraction": {
+        "businessFieldCount": 20,
+        "identifiedFieldCount": 24,
+        "matchedFieldCount": 20
+      },
+      "deterministicallyFillable": 14,
+      "sourceMatched": 14,
+      "pending": 1,
+      "allSourceValuesMatched": true,
+      "verifiedWrites": 12,
+      "elapsedMs": 9348.113699999638,
+      "unresolved": 6,
+      "unmatchedSourceFields": []
+    },
+    "beisen": {
+      "scope": "Original live Beisen sample only; independent manually reviewed source mapping",
+      "phase": "beisen-original-final",
+      "businessFields": 51,
+      "sourceFieldsReviewed": 126,
+      "fillable": 24,
+      "verifiedFilled": 24,
+      "pendingConfirmation": 4,
+      "missingSource": 23,
+      "allDeterministicallyFillableFieldsCompleted": true,
+      "semanticMatchingSetParity": "not_proven",
+      "classificationConcerns": []
+    }
+  },
+  "highlightParity": {
+    "feishu": {
+      "sameLabels": true,
+      "allRedColorsMatch": true,
+      "redLabels": [
+        "意向城市",
+        "公司名称",
+        "职位名称",
+        "起止时间",
+        "描述",
+        "自我评价"
+      ],
+      "pendingLabels": []
+    },
+    "moka": {
+      "sameLabels": true,
+      "allRedColorsMatch": true,
+      "redLabels": [
+        "校招面试站点",
+        "推荐码",
+        "最高学历学校所在省份/地区",
+        "学科类目"
+      ],
+      "pendingLabels": [
+        "学历性质"
+      ]
+    },
+    "beisen": {
+      "sameLabels": true,
+      "allRedColorsMatch": true,
+      "redLabels": [
+        "面试站点",
+        "推荐码",
+        "紧急联系人",
+        "紧急联系电话",
+        "满分成绩",
+        "在校职务",
+        "公司名称",
+        "职位名称",
+        "开始时间",
+        "结束时间",
+        "工作职责",
+        "实践名称",
+        "开始时间",
+        "结束时间",
+        "实践描述",
+        "职务名称",
+        "开始时间",
+        "结束时间",
+        "职务描述",
+        "第一意向岗位",
+        "第二意向岗位",
+        "兴趣爱好"
+      ],
+      "pendingLabels": [
+        "婚姻状况",
+        "最高学位",
+        "成绩排名",
+        "到岗时间"
+      ]
+    }
+  },
+  "rounds": [
+    {
+      "phase": "feishu-before",
+      "logicalBusinessFields": 15,
+      "recognizedLogicalFields": 14,
+      "selected": 7,
+      "verifiedWrites": 7,
+      "matchedChecks": 7,
+      "needsConfirmation": 0,
+      "redFields": 8,
+      "referenceSkipped": 0,
+      "unresolved": 8,
+      "planMs": 174.17769999988377,
+      "fillMs": 3564.9444999992847,
+      "planAndFillMs": 3739.1221999991685,
+      "skipped": []
+    },
+    {
+      "phase": "moka-before",
+      "logicalBusinessFields": 19,
+      "recognizedLogicalFields": 13,
+      "selected": 10,
+      "verifiedWrites": 10,
+      "matchedChecks": 9,
+      "needsConfirmation": 0,
+      "redFields": 10,
+      "referenceSkipped": 0,
+      "unresolved": 10,
+      "planMs": 187.08330000005662,
+      "fillMs": 11203.938799999654,
+      "planAndFillMs": 11391.022099999711,
+      "skipped": []
+    },
+    {
+      "phase": "feishu-after1",
+      "logicalBusinessFields": 14,
+      "recognizedLogicalFields": 14,
+      "selected": 7,
+      "verifiedWrites": 7,
+      "matchedChecks": 7,
+      "needsConfirmation": 0,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 7,
+      "planMs": 155.20449999999255,
+      "fillMs": 3627.4214000001084,
+      "planAndFillMs": 3782.625900000101,
+      "skipped": []
+    },
+    {
+      "phase": "feishu-after2",
+      "logicalBusinessFields": 28,
+      "recognizedLogicalFields": 27,
+      "selected": 19,
+      "verifiedWrites": 18,
+      "matchedChecks": 19,
+      "needsConfirmation": 0,
+      "redFields": 9,
+      "referenceSkipped": 0,
+      "unresolved": 9,
+      "planMs": 326.62390000000596,
+      "fillMs": 11740.928499999922,
+      "planAndFillMs": 12067.552399999928,
+      "skipped": [
+        {
+          "label": "语言",
+          "reason": "menu_not_ready"
+        }
+      ],
+      "addedRecords": 3
+    },
+    {
+      "phase": "feishu-after3",
+      "logicalBusinessFields": 28,
+      "recognizedLogicalFields": 28,
+      "selected": 21,
+      "verifiedWrites": 20,
+      "matchedChecks": 21,
+      "needsConfirmation": 0,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 7,
+      "planMs": 316.25390000012703,
+      "fillMs": 11782.104099999997,
+      "planAndFillMs": 12098.358000000124,
+      "skipped": [
+        {
+          "label": "语言",
+          "reason": "menu_not_ready"
+        }
+      ],
+      "addedRecords": 3
+    },
+    {
+      "phase": "feishu-after4",
+      "extraction": {
+        "businessFieldCount": 28,
+        "identifiedFieldCount": 28,
+        "matchedFieldCount": 28
+      },
+      "logicalBusinessFields": 28,
+      "recognizedLogicalFields": 28,
+      "selected": 21,
+      "verifiedWrites": 20,
+      "matchedChecks": 21,
+      "needsConfirmation": 0,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 7,
+      "planMs": 348.88870000024326,
+      "fillMs": 14313.138000000035,
+      "planAndFillMs": 14662.026700000279,
+      "skipped": [
+        {
+          "label": "语言",
+          "reason": "menu_not_ready"
+        }
+      ],
+      "addedRecords": 3
+    },
+    {
+      "phase": "feishu-after5",
+      "extraction": {
+        "businessFieldCount": 29,
+        "identifiedFieldCount": 29,
+        "matchedFieldCount": 29
+      },
+      "logicalBusinessFields": 29,
+      "recognizedLogicalFields": 29,
+      "selected": 21,
+      "verifiedWrites": 20,
+      "matchedChecks": 21,
+      "needsConfirmation": 0,
+      "redFields": 8,
+      "referenceSkipped": 0,
+      "unresolved": 8,
+      "planMs": 338.8011000000406,
+      "fillMs": 12762.666699999943,
+      "planAndFillMs": 13101.467799999984,
+      "skipped": [
+        {
+          "label": "语言",
+          "reason": "menu_not_ready"
+        }
+      ],
+      "addedRecords": 3
+    },
+    {
+      "phase": "feishu-after6",
+      "extraction": {
+        "businessFieldCount": 28,
+        "identifiedFieldCount": 28,
+        "matchedFieldCount": 28
+      },
+      "logicalBusinessFields": 28,
+      "recognizedLogicalFields": 28,
+      "selected": 21,
+      "verifiedWrites": 21,
+      "matchedChecks": 21,
+      "needsConfirmation": 0,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 7,
+      "planMs": 309.76539999991655,
+      "fillMs": 11902.102599999867,
+      "planAndFillMs": 12211.867999999784,
+      "skipped": [],
+      "addedRecords": 3
+    },
+    {
+      "phase": "feishu-after7",
+      "extraction": {
+        "businessFieldCount": 28,
+        "identifiedFieldCount": 28,
+        "matchedFieldCount": 28
+      },
+      "logicalBusinessFields": 28,
+      "recognizedLogicalFields": 28,
+      "selected": 21,
+      "verifiedWrites": 21,
+      "matchedChecks": 21,
+      "needsConfirmation": 0,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 7,
+      "planMs": 692.6599999996834,
+      "fillMs": 15791.216000000015,
+      "planAndFillMs": 16483.8759999997,
+      "skipped": [],
+      "addedRecords": 3
+    },
+    {
+      "phase": "moka-after1",
+      "logicalBusinessFields": 19,
+      "recognizedLogicalFields": 13,
+      "selected": 10,
+      "verifiedWrites": 9,
+      "matchedChecks": 9,
+      "needsConfirmation": 0,
+      "redFields": 10,
+      "referenceSkipped": 0,
+      "unresolved": 10,
+      "planMs": 99.33730000001378,
+      "fillMs": 5249.737000000023,
+      "planAndFillMs": 5349.074300000037,
+      "skipped": [
+        {
+          "label": "专业名称",
+          "reason": "dynamic_action_failed"
+        }
+      ]
+    },
+    {
+      "phase": "moka-after2",
+      "logicalBusinessFields": 19,
+      "recognizedLogicalFields": 15,
+      "selected": 12,
+      "verifiedWrites": 10,
+      "matchedChecks": 10,
+      "needsConfirmation": 1,
+      "redFields": 8,
+      "referenceSkipped": 0,
+      "unresolved": 9,
+      "planMs": 102.15890000003856,
+      "fillMs": 13087.566699999967,
+      "planAndFillMs": 13189.725600000005,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "专业名称",
+          "reason": "dynamic_action_failed"
+        }
+      ]
+    },
+    {
+      "phase": "moka-after3",
+      "logicalBusinessFields": 19,
+      "recognizedLogicalFields": 15,
+      "selected": 12,
+      "verifiedWrites": 10,
+      "matchedChecks": 10,
+      "needsConfirmation": 1,
+      "redFields": 8,
+      "referenceSkipped": 0,
+      "unresolved": 9,
+      "planMs": 81.58390000008512,
+      "fillMs": 7059.507199999993,
+      "planAndFillMs": 7141.091100000078,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "专业名称",
+          "reason": "dynamic_action_failed"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "moka-after4",
+      "logicalBusinessFields": 19,
+      "recognizedLogicalFields": 15,
+      "selected": 12,
+      "verifiedWrites": 10,
+      "matchedChecks": 10,
+      "needsConfirmation": 1,
+      "redFields": 8,
+      "referenceSkipped": 0,
+      "unresolved": 9,
+      "planMs": 77.53190000005998,
+      "fillMs": 6425.363600000041,
+      "planAndFillMs": 6502.895500000101,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "专业名称",
+          "reason": "dynamic_action_failed"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "moka-after5",
+      "logicalBusinessFields": 19,
+      "recognizedLogicalFields": 15,
+      "selected": 12,
+      "verifiedWrites": 11,
+      "matchedChecks": 11,
+      "needsConfirmation": 1,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 8,
+      "planMs": 105.9918000001926,
+      "fillMs": 7914.001400000183,
+      "planAndFillMs": 8019.9932000003755,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "moka-after6",
+      "extraction": {
+        "businessFieldCount": 20,
+        "identifiedFieldCount": 24,
+        "matchedFieldCount": 20
+      },
+      "logicalBusinessFields": 20,
+      "recognizedLogicalFields": 16,
+      "selected": 13,
+      "verifiedWrites": 12,
+      "matchedChecks": 12,
+      "needsConfirmation": 1,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 8,
+      "planMs": 116.71189999999478,
+      "fillMs": 9214.361000000034,
+      "planAndFillMs": 9331.072900000028,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "moka-after7",
+      "extraction": {
+        "businessFieldCount": 20,
+        "identifiedFieldCount": 24,
+        "matchedFieldCount": 20
+      },
+      "logicalBusinessFields": 20,
+      "recognizedLogicalFields": 16,
+      "selected": 15,
+      "verifiedWrites": 12,
+      "matchedChecks": 14,
+      "needsConfirmation": 1,
+      "redFields": 5,
+      "referenceSkipped": 0,
+      "unresolved": 6,
+      "planMs": 114.8691000000108,
+      "fillMs": 8965.504200000083,
+      "planAndFillMs": 9080.373300000094,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "moka-after8",
+      "extraction": {
+        "businessFieldCount": 20,
+        "identifiedFieldCount": 24,
+        "matchedFieldCount": 20
+      },
+      "logicalBusinessFields": 20,
+      "recognizedLogicalFields": 16,
+      "selected": 15,
+      "verifiedWrites": 12,
+      "matchedChecks": 14,
+      "needsConfirmation": 1,
+      "redFields": 4,
+      "referenceSkipped": 1,
+      "unresolved": 6,
+      "planMs": 99.71619999990799,
+      "fillMs": 9227.652500000084,
+      "planAndFillMs": 9327.368699999992,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "beisen-after28",
+      "extraction": {
+        "businessFieldCount": 51,
+        "identifiedFieldCount": 51,
+        "matchedFieldCount": 44
+      },
+      "logicalBusinessFields": 51,
+      "recognizedLogicalFields": 44,
+      "selected": 28,
+      "verifiedWrites": 23,
+      "matchedChecks": 23,
+      "needsConfirmation": 4,
+      "redFields": 23,
+      "referenceSkipped": 1,
+      "unresolved": 28,
+      "planMs": 432.7881000000052,
+      "fillMs": 13617.294300000183,
+      "planAndFillMs": 14050.082400000188,
+      "skipped": [
+        {
+          "label": "民族",
+          "reason": "dynamic_action_failed"
+        },
+        {
+          "label": "婚姻状况",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "最高学位",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "成绩排名",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "到岗时间",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "beisen-after29",
+      "extraction": {
+        "businessFieldCount": 51,
+        "identifiedFieldCount": 51,
+        "matchedFieldCount": 44
+      },
+      "logicalBusinessFields": 51,
+      "recognizedLogicalFields": 44,
+      "selected": 28,
+      "verifiedWrites": 24,
+      "matchedChecks": 24,
+      "needsConfirmation": 4,
+      "redFields": 22,
+      "referenceSkipped": 1,
+      "unresolved": 27,
+      "planMs": 405.4753000000492,
+      "fillMs": 11653.077100000344,
+      "planAndFillMs": 12058.552400000393,
+      "skipped": [
+        {
+          "label": "婚姻状况",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "最高学位",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "成绩排名",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "到岗时间",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "beisen-after30",
+      "extraction": {
+        "businessFieldCount": 51,
+        "identifiedFieldCount": 51,
+        "matchedFieldCount": 45
+      },
+      "logicalBusinessFields": 51,
+      "recognizedLogicalFields": 45,
+      "selected": 28,
+      "verifiedWrites": 24,
+      "matchedChecks": 24,
+      "needsConfirmation": 4,
+      "redFields": 22,
+      "referenceSkipped": 1,
+      "unresolved": 27,
+      "planMs": 435.19409999996424,
+      "fillMs": 11750.374100000132,
+      "planAndFillMs": 12185.568200000096,
+      "skipped": [
+        {
+          "label": "婚姻状况",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "最高学位",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "成绩排名",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "到岗时间",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "beisen-after31",
+      "extraction": {
+        "businessFieldCount": 51,
+        "identifiedFieldCount": 51,
+        "matchedFieldCount": 45
+      },
+      "logicalBusinessFields": 51,
+      "recognizedLogicalFields": 45,
+      "selected": 28,
+      "verifiedWrites": 24,
+      "matchedChecks": 24,
+      "needsConfirmation": 4,
+      "redFields": 22,
+      "referenceSkipped": 1,
+      "unresolved": 27,
+      "planMs": 434.59769999980927,
+      "fillMs": 11651.963999999687,
+      "planAndFillMs": 12086.561699999496,
+      "skipped": [
+        {
+          "label": "婚姻状况",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "最高学位",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "成绩排名",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "到岗时间",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "feishu-original-final",
+      "extraction": {
+        "businessFieldCount": 28,
+        "identifiedFieldCount": 28,
+        "matchedFieldCount": 28
+      },
+      "logicalBusinessFields": 28,
+      "recognizedLogicalFields": 28,
+      "selected": 21,
+      "verifiedWrites": 21,
+      "matchedChecks": 21,
+      "needsConfirmation": 0,
+      "redFields": 7,
+      "referenceSkipped": 0,
+      "unresolved": 7,
+      "planMs": 324.59780000010505,
+      "fillMs": 12248.900699999649,
+      "planAndFillMs": 12573.498499999754,
+      "skipped": [],
+      "addedRecords": 3
+    },
+    {
+      "phase": "moka-original-final",
+      "extraction": {
+        "businessFieldCount": 20,
+        "identifiedFieldCount": 24,
+        "matchedFieldCount": 20
+      },
+      "logicalBusinessFields": 20,
+      "recognizedLogicalFields": 16,
+      "selected": 15,
+      "verifiedWrites": 12,
+      "matchedChecks": 14,
+      "needsConfirmation": 1,
+      "redFields": 4,
+      "referenceSkipped": 1,
+      "unresolved": 6,
+      "planMs": 109.84709999989718,
+      "fillMs": 9238.26659999974,
+      "planAndFillMs": 9348.113699999638,
+      "skipped": [
+        {
+          "label": "学历性质",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    },
+    {
+      "phase": "beisen-original-final",
+      "extraction": {
+        "businessFieldCount": 51,
+        "identifiedFieldCount": 51,
+        "matchedFieldCount": 45
+      },
+      "logicalBusinessFields": 51,
+      "recognizedLogicalFields": 45,
+      "selected": 28,
+      "verifiedWrites": 24,
+      "matchedChecks": 24,
+      "needsConfirmation": 4,
+      "redFields": 22,
+      "referenceSkipped": 1,
+      "unresolved": 27,
+      "planMs": 424.79410000005737,
+      "fillMs": 11758.12799999956,
+      "planAndFillMs": 12182.922099999618,
+      "skipped": [
+        {
+          "label": "婚姻状况",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "最高学位",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "成绩排名",
+          "reason": "option_not_found"
+        },
+        {
+          "label": "到岗时间",
+          "reason": "option_not_found"
+        }
+      ],
+      "addedRecords": 0
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import {describe,expect,it} from 'vitest';
-import {BrowserFormReviewService} from '../../../apps/backend/src/electron/backend/browser-form-review';
-import {FormFields} from '../../../apps/backend/src/electron/backend/browser-form-service';
-import {BrowserFormDriver} from '../../../apps/backend/src/electron/backend/browser-form-driver';
+import {BrowserFormReviewService} from '../../../apps/backend/src/modules/browser/application/browser-form-review';
+import {FormFields} from '../../../apps/backend/src/modules/browser/application/browser-form-service';
+import {BrowserFormDriver} from '../../../apps/backend/src/modules/browser/adapters/browser-form-driver';
 
 const url='https://example.com/apply';
 const sources={resume:{id:'r',name:'授权简历',content:'**张三** | 13800138000 | correct@example.com'}};
