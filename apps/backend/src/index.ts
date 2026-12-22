@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-
 /** Backend Utility Process 组合根：以 require 保持异常处理器早于领域加载的时序。 */
 const parentPort = (process as any).parentPort as { postMessage(message: unknown): void; once(event: string, listener: (...args: any[]) => void): unknown; on(event: string, listener: (...args: any[]) => void): unknown } | undefined;
 const PostMessage = (message: unknown): void => parentPort?.postMessage(message);
@@ -10,28 +9,28 @@ const { InstallBackendFatalHandlers } = require('./infra/backend-fatal.js') as t
 InstallBackendFatalHandlers(PostMessage);
 
 // 必须在依赖 pdf-parse 的模块 require 之前注入，否则其 bundle 顶层引用 DOMMatrix 会抛 ReferenceError。
-const { InstallBrowserPolyfills } = require('./electron/backend/pdf-polyfills.js') as { InstallBrowserPolyfills(): void };
+const { InstallBrowserPolyfills } = require('./modules/files/adapters/pdf-polyfills.js') as { InstallBrowserPolyfills(): void };
 InstallBrowserPolyfills();
 
 // 进程编排层：TS 模块（同包 require 保持调用时序，不强求类型）。
 const { CreateWorkerHost } = require('./worker-host.js') as any;
 const { CreateBackend, ReadOnlyChannels } = require('./router.js') as any;
 
-// 领域层同属本包 TS 构建产物；require 仅用于维持启动加载顺序。
-const { CreateDesktopCapabilityClient } = require('./electron/backend/desktop-capability-client.js') as any;
+// 在组合根装配各业务模块；require 用于维持启动加载顺序。
+const { CreateDesktopCapabilityClient } = require('./infra/desktop-capability-client.js') as any;
 const { IdempotencyStore } = require('./idempotency-store.js') as any;
-const { CreateCredentialClient } = require('./electron/backend/credential-client.js') as any;
-const { AgentRunService } = require('./electron/backend/services/agent-run-service.js') as any;
-const { DeveloperService } = require('./electron/backend/services/developer-service.js') as any;
-const { AgentHost } = require('./electron/backend/agent-host.js') as any;
+const { CreateCredentialClient } = require('./infra/credential-client.js') as any;
+const { AgentRunService } = require('./modules/agent/application/agent-run-service.js') as any;
+const { DeveloperService } = require('./modules/evaluation/application/developer-service.js') as any;
+const { AgentHost } = require('./modules/agent/adapters/agent-host.js') as any;
 const { CreateProviderFetch } = require('./infra/provider-fetch.js') as typeof import('./infra/provider-fetch');
-const { BrowserExtensionBridge } = require('./electron/backend/browser-extension-bridge.js') as typeof import('./electron/backend/browser-extension-bridge');
-const { ResumeLockStore } = require('./electron/backend/resume-lock-store.js') as any;
-const { EvalService, AssertEvaluationDeveloperModePreserved } = require('./electron/backend/evaluation/eval-service.js') as any;
-const { CronRunnerService } = require('./electron/backend/services/cron-runner-service.js') as any;
-const { JobLibraryCollectionService } = require('./electron/backend/job-library-collection-service.js') as typeof import('./electron/backend/job-library-collection-service');
-const { CollectBossJobsToLibrary } = require('./electron/backend/job-collection-service.js') as typeof import('./electron/backend/job-collection-service');
-const { ConversationRetentionService } = require('./electron/backend/services/conversation-retention-service.js') as typeof import('./electron/backend/services/conversation-retention-service');
+const { BrowserExtensionBridge } = require('./modules/browser/adapters/browser-extension-bridge.js') as typeof import('./modules/browser/adapters/browser-extension-bridge');
+const { ResumeLockStore } = require('./modules/resumes/application/resume-lock-store.js') as any;
+const { EvalService, AssertEvaluationDeveloperModePreserved } = require('./modules/evaluation/adapters/eval-service.js') as any;
+const { CronRunnerService } = require('./modules/automation/application/cron-runner-service.js') as any;
+const { CreateWorkspaceJobCollection } = require('./modules/jobs/adapters/workspace-job-collection.js') as typeof import('./modules/jobs/adapters/workspace-job-collection');
+const { CollectBossJobsToLibrary } = require('./modules/jobs/adapters/job-collection-service.js') as typeof import('./modules/jobs/adapters/job-collection-service');
+const { ConversationRetentionService } = require('./modules/conversations/application/conversation-retention-service.js') as typeof import('./modules/conversations/application/conversation-retention-service');
 
 /** 组装业务/可观测性 DB Worker、Agent 运行时与 Router，经 parentPort 服务 Main 命令；桌面能力与凭据经反向 RPC 交由 Main 适配器执行。 */
 async function Bootstrap(): Promise<void> {

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
 
 const directories: string[] = [];
 

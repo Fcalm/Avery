@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EvalTestBusiness } from '../../../apps/backend/src/electron/backend/evaluation/eval-test-business';
+import { EvalTestBusiness } from '../../../apps/backend/src/modules/evaluation/adapters/eval-test-business';
 
 describe('EvalTestBusiness', () => {
   it('每个实例独立复制 Fixture，写入不会污染来源或其他 CaseRun', () => {

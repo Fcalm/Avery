@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AttachmentLifecycleService, ExtractAttachmentIds, ThirtyDaysMs } from '../../../apps/backend/src/electron/backend/services/attachment-lifecycle-service';
+import { AttachmentLifecycleService, ExtractAttachmentIds, ThirtyDaysMs } from '../../../apps/backend/src/modules/workspace/adapters/attachment-lifecycle-service';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');

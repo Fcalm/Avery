@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
 import { ApplyConversationActivity, CreateConversationPresentation, type ConversationPresentation } from '../../../packages/agent-sdk/src/conversation';
 import type { AgentStreamEvent } from '../../../packages/agent-sdk/src/events';
 

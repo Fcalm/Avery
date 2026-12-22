@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentStreamEvent, ConversationPresentation } from '../../../packages/agent-sdk/src';
-import { ConversationRecorder } from '../../../apps/backend/src/electron/backend/conversation-recorder';
+import { ConversationRecorder } from '../../../apps/backend/src/modules/conversations/application/conversation-recorder';
 afterEach(() => vi.useRealTimers());
 
 describe('会话过程持久化屏障', () => {

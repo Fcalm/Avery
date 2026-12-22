@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { CreateVisionUserMessage, DetectSupportedImageMimeType, HydrateVisionHistory, HydrateVisionMessage, SupportsVisionInput } from '../../../apps/backend/src/electron/backend/vision-input';
+import { CreateVisionUserMessage, DetectSupportedImageMimeType, HydrateVisionHistory, HydrateVisionMessage, SupportsVisionInput } from '../../../apps/backend/src/modules/files/adapters/vision-input';
 
 const temporaryDirectories: string[] = [];
 

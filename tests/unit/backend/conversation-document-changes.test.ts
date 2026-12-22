@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConversationResource, ProfileSnapshotItem, ResumeSnapshot, ResumeWritePort } from '@avery/agent-sdk';
-import { ConversationDocumentChanges, CountDocumentLineChanges } from '../../../apps/backend/src/electron/backend/conversation-document-changes';
+import { ConversationDocumentChanges, CountDocumentLineChanges } from '../../../apps/backend/src/modules/conversations/application/conversation-document-changes';
 
 describe('产物增删行数', () => {
   it.each([

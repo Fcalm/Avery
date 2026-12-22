@@ -10,7 +10,7 @@ const projectRoot = process.cwd();
 const { AgentSdkContractVersion } = require(resolve(projectRoot, 'packages/agent-sdk/dist/index.js'));
 const { HostSdkVersion } = require(resolve(projectRoot, 'packages/agent-module-host/dist/index.js'));
 const { CreateDefaultModules } = require(resolve(projectRoot, 'packages/agent-modules-defaults/dist/index.js'));
-const { AgentHost } = require(resolve(projectRoot, 'apps/backend/dist/electron/backend/agent-host.js'));
+const { AgentHost } = require(resolve(projectRoot, 'apps/backend/dist/modules/agent/adapters/agent-host.js'));
 const roots: string[] = [];
 
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });

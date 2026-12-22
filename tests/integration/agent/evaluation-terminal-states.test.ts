@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { CreateObservabilityStoreClient } from '../../../apps/backend/src/infra/observability-store-client';
-import { EvalService } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
+import { EvalService } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
 import { EvaluationTestCredentials } from '../../fixtures/evaluation-credentials';
 
 const config = { executionProvider: 'DeepSeek' as const, executionModel: 'deepseek-v4-flash', judgeProvider: 'DeepSeek' as const, judgeModel: 'deepseek-v4-pro', candidates: [{ id: 'a', name: 'A', promptOverrides: {} }], userSimulator: 'approve_valid' as const, maxModelTurns: 4, repeatCount: 3 };

@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AgentStateStore } from './agent-state-store';
-import { SummarizeEvalCases } from './electron/backend/evaluation/eval-summary';
-import type { AgentStatePatch, AgentStateSnapshot } from './infra/agent-state-contract';
+import { SummarizeEvalCases } from './modules/evaluation/domain/eval-summary';
+import type { AgentStatePatch, AgentStateSnapshot } from './modules/agent/application/agent-state-port';
 
 const Database = require('better-sqlite3') as any;
 

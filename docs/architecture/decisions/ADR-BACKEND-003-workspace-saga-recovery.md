@@ -2,7 +2,7 @@
 
 > 状态：已接受  
 > 决策日期：2026-08-21  
-> 相关实现：`apps/backend/src/electron/backend/services/workspace-operation-service.ts`
+相关实现见[工作空间操作适配器](../../../apps/backend/src/modules/workspace/adapters/workspace-operation-service.ts)。
 
 ## 上下文
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WorkspaceOperationService } from '../../../apps/backend/src/electron/backend/services/workspace-operation-service';
+import { WorkspaceOperationService } from '../../../apps/backend/src/modules/workspace/adapters/workspace-operation-service';
 
 function createRecoveryDb(row: Record<string, unknown>): any {
   const updates: unknown[][] = [];

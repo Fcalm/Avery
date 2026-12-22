@@ -10,6 +10,8 @@
 - 确认、预览和提交是 Harness 的执行阶段，不分别注册成模型工具。
 - 工具结果是外部不可信数据，返回模型前必须校验、脱敏和限长。
 
+工具 description 使用英文，说明用途和必要的使用场景；工作区管理与标签页切换等易混淆能力补充工具分工。Schema 保留必要结构、枚举、限制及简短参数说明，执行细节沿用场景提示词。定时任务创建与更新共用调度结构，脚本动作枚举与解释器共用清单，表单来源 ID 必须引用当前计划。新工具快照只公开有效的岗位保存参数；旧会话的采集候选引用继续返回明确的失效回执。回归验证覆盖三类调度、无效参数在写入前拒绝、提问选项补齐、脚本参数预检和原有确认、幂等、恢复流程。
+
 ## 2. 工具命名
 
 模型可见名称统一采用 PascalCase，通过大写字母划分单词，不使用点、下划线、连字符或其他特殊分隔符：
@@ -168,7 +170,7 @@ interface AgentToolDefinition<TInput, TOutput> {
 
 ### 4.4 CronTask 定时任务
 
-四个 CronTask 工具在工作场景开放，聊天仅开放 `ReadCronTask`。创建任务时，只读本地问答可选择 `scenarioId=default`，浏览器或业务写入任务选择 `application`；后台工作禁止编辑简历和档案。`CreateCronTask` 先冻结提案：`fully_trusted` 直接提交并返回真实任务 ID 与 Tool Ledger 回执；其他档位展示一次周期级无人值守确认，确认前不写数据库、不注册系统任务。两条路径均冻结授权并注册系统调度，注册失败时撤销新建任务。创建后每次 occurrence 创建独立会话，以真实 `user` 消息执行，并使用 `fully_trusted + unattended`，但仍受冻结场景、Schema、资源授权、网络边界与 Tool Ledger 约束。
+四个 CronTask 工具在工作场景开放，聊天仅开放 `ReadCronTask`。创建任务时，只读本地问答可选择 `scenarioId=default`，浏览器或业务写入任务选择 `application`；后台工作禁止编辑简历和档案。`CreateCronTask` 先冻结提案：`fully_trusted` 直接提交并返回真实任务 ID 与 Tool Ledger 回执；其他档位展示一次周期级无人值守确认，确认前不写数据库、不注册系统任务。两条路径均保存任务参数并注册系统调度，注册失败时撤销新建任务。创建后每次 occurrence 创建独立会话，以真实 `user` 消息执行，并使用 `fully_trusted + unattended`，但仍受冻结场景、Schema、资源授权、网络边界与 Tool Ledger 约束。
 
 投递 CronTask 在创建时生成个人浏览器任务授权，并持久绑定到真实 `cronTaskId`；完全信任直接冻结，其他档位确认后冻结。授权冻结任务用途、导航、填表、上传、外部发送和持久资源范围。单次任务完成、周期任务结束、任务删除或用户手动撤销后不再使用。后台 Run 在 Chrome/Edge 下通过 Browser Bridge 连接或正常启动浏览器，由扩展创建任务标签页；在 ego lite 下连接已运行的原生服务并创建任务空间，不在执行时等待标签页或远程调试授权；扩展离线、浏览器启动失败、未登录或需要人工处理时暂停并保留待接管会话。旧版本任务默认不获得新版授权。
 
@@ -219,7 +221,15 @@ CreateResume
 UpdateResume
 ```
 
-`ReadResume({})` 返回 `id/name/revision/updatedAt/targetRoles` 索引，不包含 `content` 或正文摘要；`ReadResume({resumeId})` 才返回完整正文，并把该 ID 与 revision 绑定到当前会话。`UpdateProfile` 和 `UpdateResume` 接收结构化 patch 与 expected revision。是否展示 diff、等待确认或直接提交由 Harness 根据场景策略决定，模型不调用 Preview/Commit 工具。包含未确认 `【待确认】` 的简历草稿不能调用 `UpdateResume` 写入正式版本；Harness 必须先完成文本确认并移除已确认标签。
+`ReadResume({})` 返回 `id/name/revision/updatedAt/targetRoles` 索引，不包含 `content` 或正文摘要；`ReadResume({resumeId})` 才返回完整正文，并把该 ID 与 revision 绑定到当前会话。`UpdateResume` 接收完整修改内容并沿用绑定版本校验。是否展示 diff、等待确认或直接提交由 Harness 根据场景策略决定，模型不调用 Preview/Commit 工具。包含未确认 `【待确认】` 的简历草稿不能调用 `UpdateResume` 写入正式版本；Harness 必须先完成文本确认并移除已确认标签。
+
+`UpdateProfile.items` 全量替换档案列表，必须包含需要保留的已有条目。分类使用 `ProfileCategoryValues` 的七个英文值，工具 Schema 和 Repository 写入入口共同校验，重复 ID 或不完整项在替换文件前拒绝。宿主保存后重新读取真实档案，核对数量、ID、分类、标题和正文后才返回成功并发布 `profile_updated`。`ReadProfile` 通过只读端口获取最新持久化内容，同一 Run 的后续表单操作也使用刷新后的档案快照。
+
+`UpdateProfile` 的 description 使用精简说明，前置读取提醒为 `USE AFTER CALLING READPROFILE.`。字段级 Schema 说明完整列表替换、稳定 ID、七类枚举的含义、展示标题与分类的区别，以及正文的固定小节、字段名、日期和选项。正文模板与用户档案编辑器共用 `packages/contracts/src/profile-content.ts`，未修改记录可保留原文。
+
+2026-12-11 档案保存回归记录。复现条件为 Agent 使用 `basic/skill/quality` 分类写入并在同一 Run 重新读取。原实现接受任意分类并报告提交数量，读取时过滤无效分类，且工具读取的是启动快照。修复覆盖分类校验、保存回读和实时读取。防回归用例验证七类往返、中文存量分类、非法分类不覆盖原文、重复 ID 拒绝、同一 Run 两次保存后重读，以及未实际持久化时拒绝成功回执。
+
+档案编辑回显回归记录。Agent 保存未分区正文或非模板字段名时，原编辑器只按固定小节和字段精确查找，导致已有值显示为空。编辑入口现将明确的旧字段别名回填模板，其余资料保留在可编辑的补充内容中。重复经历字段、未知小节及无法可靠拆分的正文使用完整原文编辑，预览与复制保留全部内容。已有不完整档案可局部补充，主动清空原有必填值和新增错误日期仍校验。回归覆盖别名、未知字段、网址、多行正文、重复经历、分类切换、旧档案局部保存及二次打开。
 
 #### `ExportResumeFile`
 
@@ -318,7 +328,7 @@ ego lite 的原生截图命令在 8 秒内无回包时释放串行桥接，丢�
 
 企业网申 Skill 按 `BrowserFillForm(plan) → Agent 来源匹配 → BrowserFillForm(execute) → BrowserValidateForm → 定点修正 → BrowserValidateForm` 执行。规划不写入，Agent 在首次填写前核对值及来源和重复记录边界。验证分别返回原生 `valid` 与来源对照 `businessValid/fieldChecks`；缺失回读不能视为通过。人工修正仅针对剩余问题，成功 Fill 后的 Enter 可按 `referencesPreserved` 复用观察引用，不逐框获取快照。
 
-交互式 `fully_trusted` 下，`BrowserUploadFile` 与 `BrowserPressKey`（包括 Enter）直接执行，不要求确认。其他档位的上传和 Enter 仍需确认，其余按键沿用风险档位策略。上传始终检查 Run 文件授权、页面引用与提案；其他工具的提交、发送、协议等强制确认不变，无人值守任务仍受冻结的 BrowserTaskGrant 限制。
+交互式 `fully_trusted` 下，`BrowserUploadFile` 与 `BrowserPressKey`（包括 Enter）直接执行，不要求确认。其他档位的上传和 Enter 仍需确认，其余按键沿用风险档位策略。上传始终检查 Run 文件授权、页面引用与提案。定时任务使用设置中选择的浏览器进行采集、导航和填写，遇到提交、发送、协议及其他必须确认的操作时交还用户。后台工作可读取任务绑定的简历，临时附件和个人档案不注入本次运行。
 
 ATS 需要简历附件时先以 BrowserUploadFile 的 purpose:resume 上传授权文件。Host 在实际执行上传前读取字段基线，并有界观察解析状态和字段稳定性。uploaded:true 仅确认文件交给网页；readyForFill:false 时使用 BrowserWait(kind:resume_parse,value:settled) 继续等待原上传，不重复上传。completionObserved:false 表示只观察到安静窗口。随后规划返回 origin、correctionPolicy、必要的 beforeUploadValue 和 restoreFactId：解析产生的值可对照来源修正，上传前非空值只能保留或恢复，恢复事实仅限原字段。重复记录重建且归属不明确时返回 unresolvedProtectedFields，不按序号恢复。确认等待期间字段变化会拒绝旧计划。
 
@@ -336,7 +346,9 @@ ATS 日期适配器统一登记在 `browser-date-adapters.ts`，目前包含飞�
 
 飞书 Select 每个控件只暴露一个业务目标。普通下拉隐藏内部搜索框，规划、上传前基线和校验统一读取已选显示值；允许直接录入的 combobox（如学校名称）只暴露实际输入框，按文本填写并回读输入值。选择仅使用当前字段关联的真实菜单，等待弹层动效和位置稳定后点击候选行；菜单不稳定或关联失效时停止，不改点相邻选项。年月范围仅暴露开始、结束两个端点。
 
-BrowserFill 在聚焦、清空和插入后分别校验输入状态。只读或零视口在编辑前拒绝；聚焦失败且尚未改动文本时返回明确失败。清空或插入后状态无法确认时保留 STATUS_UNKNOWN 暂停，先核对当前值再继续，禁止自动重放。
+BrowserFill 在聚焦、清空和插入后分别校验输入状态。普通字段在清空、插入或勾选后失去回执时停止脚本，只读核对任务、URL 和文档身份。核对成功后封存失败的旧提案，在同一 Run 返回快照及批次字段进度，由 Agent 重新规划剩余工作。原文档不匹配、登录验证或高风险写入无法核对时保留暂停。普通字段传输故障缺少文档标识时可继续独立读取，禁止再次写入。
+
+快照、页面读取、表单检查和校验遇到瞬时连接故障时，在同一浏览器任务和原有预算内最多追加一次读取。导航回执丢失时保留任务页并尝试读取当前 URL，下一步先看快照。结构化脚本回传完成数、失败位置及剩余步数，动态脚本的剩余步数为 null。任何已派发的写入都不得自动重放。
 
 Moka 的字段标题、所属区块及重复记录序号来自申请表组件。就读时间拆分为开始、结束两端，各自选择年、月；出生日期的年月面板支持跨十年选年，选月即提交，验证忽略网站附加的年龄。学校、专业等搜索下拉只接受真实候选，搜索后有界等待目标候选出现，不把搜索词或“添加自定义值”视为成功；验证读取已选显示值。辅助搜索框、国家区号、证件类型不冒充业务文本框，禁用的联动摘要不参与填写，未知标题不从周围文字猜测字段。内部表单规划可保留被固定页头遮挡的已标记字段，真正点击仍检查可见性与命中。页面值保留不代表服务端草稿已保存。
 

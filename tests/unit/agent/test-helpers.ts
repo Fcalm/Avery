@@ -64,7 +64,7 @@ export function CreateToolContext(overrides: Partial<ToolContext> = {}): ToolCon
         const current = ledgerEntries.get(ledgerId);
         if (current) ledgerEntries.set(ledgerId, { ...current, status, ...extra });
       }),
-      FindByIdempotencyKey: vi.fn((key) => [...ledgerEntries.values()].find((entry) => entry.idempotencyKey === key && entry.status !== 'started')),
+      FindByIdempotencyKey: vi.fn((key) => [...ledgerEntries.values()].reverse().find(entry => entry.idempotencyKey === key)),
     },
     emit: vi.fn(),
     persistSessionState: vi.fn(),

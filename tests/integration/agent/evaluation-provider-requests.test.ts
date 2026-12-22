@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EvalService } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
+import { EvalService } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
 import { ObservabilityStore } from '../../../apps/backend/src/observability-store';
 import { EvaluationTestCredentials } from '../../fixtures/evaluation-credentials';
 import { CreateProviderFetch } from '../../../apps/backend/src/infra/provider-fetch';

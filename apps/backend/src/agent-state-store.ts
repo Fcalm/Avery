@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AgentStateBuckets, type AgentStatePatch, type AgentStateSnapshot } from './infra/agent-state-contract';
+import { AgentStateBuckets, type AgentStatePatch, type AgentStateSnapshot } from './modules/agent/application/agent-state-port';
 
 interface SqliteConnection {
   pragma(sql: string): unknown;

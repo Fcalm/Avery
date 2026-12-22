@@ -3,10 +3,10 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
-import { CompactionArchive } from '../../../apps/backend/src/electron/backend/compaction-archive';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
+import { CompactionArchive } from '../../../apps/backend/src/modules/conversations/adapters/compaction-archive';
 import { CreateDefaultModules } from '../../../packages/agent-modules-defaults/src';
-import { CreateVisionUserMessage, HydrateVisionMessage } from '../../../apps/backend/src/electron/backend/vision-input';
+import { CreateVisionUserMessage, HydrateVisionMessage } from '../../../apps/backend/src/modules/files/adapters/vision-input';
 import type { AgentMessage, AgentStreamEvent, BrowserActionProposal, ModelCompletion } from '../../../packages/agent-sdk/src';
 
 const require = createRequire(import.meta.url);

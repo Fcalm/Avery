@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PromptEvalRunner } from '../../../apps/backend/src/electron/backend/evaluation/prompt-eval-runner';
+import { PromptEvalRunner } from '../../../apps/backend/src/modules/evaluation/adapters/prompt-eval-runner';
 import { EvaluationTestCredentials } from '../../fixtures/evaluation-credentials';
 
 afterEach(() => vi.unstubAllGlobals());

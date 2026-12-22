@@ -2,11 +2,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
-import { CompactionArchive } from '../../../apps/backend/src/electron/backend/compaction-archive';
-import { ModelConfigurationService } from '../../../apps/backend/src/electron/backend/model-configuration-service';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
+import { CompactionArchive } from '../../../apps/backend/src/modules/conversations/adapters/compaction-archive';
+import { ModelConfigurationService } from '../../../apps/backend/src/modules/agent/adapters/model-configuration-service';
 import { CreateKernelHarness } from '../agent/test-helpers';
 import { CreateCompactionModule } from '../../../packages/agent-modules-defaults/src/compaction';
+import { CompactionTranslationPrompt } from '../../../packages/agent-modules-defaults/src/prompts';
 import type { AgentMessage, AgentStreamEvent, ConversationPresentation } from '../../../packages/agent-sdk/src/index';
 import { GetConversationResult } from '../../../packages/agent-sdk/src/index';
 import { BuildTimeline } from '../../../src/features/assistant/components/traceModel';
@@ -35,7 +36,9 @@ async function Host() {
     { role: 'assistant', content: '页面和档案有日期差异。' },
   ];
   const state = {
-    modules: h.modules, modelConfigurations, statePath: path.join(root, 'agent-state.json'),
+    modules: h.modules, modelConfigurations,
+    ports: { archives: new CompactionArchive(path.join(root, 'compaction-archives')) },
+    policy: { compactionPrompt: CompactionTranslationPrompt },
     histories: new Map([['s', history]]), tasks: new Map(), toolLedger: new Map(),
     executingSessions: new Set(), deletingSessions: new Set(), changingGoals: new Set<string>(),
     compactRequests: new Set(), controllers: new Map(), requestSessions: new Map(),
@@ -71,6 +74,8 @@ describe('手动压缩命令与归档', () => {
   it('单次工具调用过程、整理后的要求和摘要进入可恢复的对话与轨迹', async () => {
     const h = await Host();
     h.modules.modelProvider.StreamCompletion = vi.fn(async (request) => {
+      expect(request.instructions.compiled).toContain('Handle /compact only');
+      expect(request.tools[0].definition.function.description).toContain('Compact the conversation');
       request.onRequest?.({ kind: 'completion', model: 'test', messages: request.history, toolCount: 1 });
       request.onDelta({ reasoning: '结合当前任务整理重点', content: '' });
       return { content: '', toolCalls: [call] };

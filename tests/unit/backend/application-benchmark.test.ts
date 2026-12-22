@@ -5,10 +5,10 @@ import { PDFParse } from 'pdf-parse';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createScenario } from '@avery/application-benchmark/scenarios';
-import { BuildApplicationBenchmarkDataset, StartApplicationBenchmark, ValidateApplicationBenchmarkCase } from '../../../apps/backend/src/electron/backend/evaluation/career-portal-fixture';
-import { ParseEvalDataset, EvalService } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
-import { ScoreBrowserCase } from '../../../apps/backend/src/electron/backend/evaluation/browser-eval-scorer';
-import { CreateExactOriginNormalizer } from '../../../apps/backend/src/electron/backend/evaluation/browser-eval-runner';
+import { BuildApplicationBenchmarkDataset, StartApplicationBenchmark, ValidateApplicationBenchmarkCase } from '../../../apps/backend/src/modules/evaluation/adapters/career-portal-fixture';
+import { ParseEvalDataset, EvalService } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
+import { ScoreBrowserCase } from '../../../apps/backend/src/modules/evaluation/application/browser-eval-scorer';
+import { CreateExactOriginNormalizer } from '../../../apps/backend/src/modules/evaluation/adapters/browser-eval-runner';
 import { ObservabilityStore } from '../../../apps/backend/src/observability-store';
 
 async function root() {

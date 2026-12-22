@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BrowserUserSimulator } from '../../../apps/backend/src/electron/backend/evaluation/browser-user-simulator';
-import { StartEvalBrowserFixture } from '../../../apps/backend/src/electron/backend/evaluation/browser-fixture-server';
-import { CreateExactOriginNormalizer } from '../../../apps/backend/src/electron/backend/evaluation/browser-eval-runner';
-import { EvalFixtureJobs } from '../../../apps/backend/src/electron/backend/evaluation/fixture-jobs';
+import { BrowserUserSimulator } from '../../../apps/backend/src/modules/evaluation/adapters/browser-user-simulator';
+import { StartEvalBrowserFixture } from '../../../apps/backend/src/modules/evaluation/adapters/browser-fixture-server';
+import { CreateExactOriginNormalizer } from '../../../apps/backend/src/modules/evaluation/adapters/browser-eval-runner';
+import { EvalFixtureJobs } from '../../../apps/backend/src/modules/evaluation/adapters/fixture-jobs';
 
 const testCase = {
   id: 'browser-1', category: 'application', input: { userMessage: '投递' }, fixtures: {}, tags: [],

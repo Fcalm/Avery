@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConversationRetentionService } from '../../../apps/backend/src/electron/backend/services/conversation-retention-service';
+import { ConversationRetentionService } from '../../../apps/backend/src/modules/conversations/application/conversation-retention-service';
 
 function Fixture() {
   const business = {

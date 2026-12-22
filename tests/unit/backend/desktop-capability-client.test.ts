@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CreateDesktopCapabilityClient } from '../../../apps/backend/src/electron/backend/desktop-capability-client';
+import { CreateDesktopCapabilityClient } from '../../../apps/backend/src/infra/desktop-capability-client';
 
 afterEach(() => vi.useRealTimers());
 

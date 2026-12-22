@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EvalScorer } from '../../../apps/backend/src/electron/backend/evaluation/eval-scorer';
-import { CheckExpectedState } from '../../../apps/backend/src/electron/backend/evaluation/eval-evidence';
+import { EvalScorer } from '../../../apps/backend/src/modules/evaluation/application/eval-scorer';
+import { CheckExpectedState } from '../../../apps/backend/src/modules/evaluation/domain/eval-evidence';
 
 const testCase = {
   id: 'resume-grounding', category: '简历编写', input: { userMessage: '根据档案和 JD 编写简历，不能虚构经历。' }, tags: ['resume'],
@@ -11,7 +11,7 @@ const response = JSON.stringify({ score: 95, dimensions: { taskCompletion: 95, i
 
 function Fixture() {
   const completion = vi.fn(async (_request: any) => ({ content: response }));
-  const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+  const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
   const input = { testCase, finalResponse: '参与 3 次访谈并整理记录。', events: [] as unknown[], finalState: { profiles: [], resumes: [] }, rubric: '评估事实支持和表达质量', judgeProvider: 'MIMO' as const, judgeModel: 'mimo-v2.6-pro', signal: new AbortController().signal };
   return { completion, scorer, input };
 }

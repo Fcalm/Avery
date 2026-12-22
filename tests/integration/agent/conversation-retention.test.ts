@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConversationRetentionService } from '../../../apps/backend/src/electron/backend/services/conversation-retention-service';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
-import { CompactionArchive } from '../../../apps/backend/src/electron/backend/compaction-archive';
+import { ConversationRetentionService } from '../../../apps/backend/src/modules/conversations/application/conversation-retention-service';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
+import { CompactionArchive } from '../../../apps/backend/src/modules/conversations/adapters/compaction-archive';
 import { CreateBackend } from '../../../apps/backend/src/router';
 
 const require = createRequire(import.meta.url);

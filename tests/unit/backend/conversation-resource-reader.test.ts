@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ConversationPresentation, ConversationResource } from '@avery/contracts';
-import { ReadConversationResource } from '../../../apps/backend/src/electron/backend/conversation-resource-reader';
+import { ReadConversationResource } from '../../../apps/backend/src/modules/conversations/adapters/conversation-resource-reader';
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });

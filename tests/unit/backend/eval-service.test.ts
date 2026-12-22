@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ObservabilityStore } from '../../../apps/backend/src/observability-store';
-import { AssertEvaluationDeveloperModePreserved, EvalService, FindEvalSnapshotDifferences, ParseEvalDataset } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
-import { EvalArtifactStore } from '../../../apps/backend/src/electron/backend/evaluation/eval-artifact-store';
-import { CountEvalModelTurns } from '../../../apps/backend/src/electron/backend/evaluation/eval-runner-metrics';
-import { BuildBrowserEvalPromptFragments } from '../../../apps/backend/src/electron/backend/evaluation/browser-eval-runner';
+import { AssertEvaluationDeveloperModePreserved, EvalService, FindEvalSnapshotDifferences, ParseEvalDataset } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
+import { EvalArtifactStore } from '../../../apps/backend/src/modules/evaluation/adapters/eval-artifact-store';
+import { CountEvalModelTurns } from '../../../apps/backend/src/modules/evaluation/domain/eval-runner-metrics';
+import { BuildBrowserEvalPromptFragments } from '../../../apps/backend/src/modules/evaluation/adapters/browser-eval-runner';
 import { EvaluationTestCredentials } from '../../fixtures/evaluation-credentials';
 
 const roots: string[] = [];

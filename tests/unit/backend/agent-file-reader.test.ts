@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import JSZip from 'jszip';
-import { AgentFileReader } from '../../../apps/backend/src/electron/backend/agent-file-reader';
-import { InstallBrowserPolyfills } from '../../../apps/backend/src/electron/backend/pdf-polyfills';
+import { AgentFileReader } from '../../../apps/backend/src/modules/files/adapters/agent-file-reader';
+import { InstallBrowserPolyfills } from '../../../apps/backend/src/modules/files/adapters/pdf-polyfills';
 
 const directories: string[] = [];
 function Directory(): string {

@@ -3,9 +3,9 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MarkItDownAttachmentConverter } from '../../../apps/backend/src/electron/backend/markitdown-attachment-converter';
-import { WorkspaceOperationService } from '../../../apps/backend/src/electron/backend/services/workspace-operation-service';
-import { EnsureWorkspaceDirectories, WorkspaceService } from '../../../apps/backend/src/electron/backend/services/workspace-service';
+import { MarkItDownAttachmentConverter } from '../../../apps/backend/src/modules/files/adapters/markitdown-attachment-converter';
+import { WorkspaceOperationService } from '../../../apps/backend/src/modules/workspace/adapters/workspace-operation-service';
+import { EnsureWorkspaceDirectories, WorkspaceService } from '../../../apps/backend/src/modules/workspace/adapters/workspace-service';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');

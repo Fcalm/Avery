@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ObservabilityStore } from '../../../apps/backend/src/observability-store';
-import { EvalService } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
-import { EvalArtifactStore } from '../../../apps/backend/src/electron/backend/evaluation/eval-artifact-store';
+import { EvalService } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
+import { EvalArtifactStore } from '../../../apps/backend/src/modules/evaluation/adapters/eval-artifact-store';
 import { CreateBackend, ReadOnlyChannels } from '../../../apps/backend/src/router';
 
 const cleanup: Array<() => Promise<void>> = [];

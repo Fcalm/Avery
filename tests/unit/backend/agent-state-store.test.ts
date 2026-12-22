@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentStateStore } from '../../../apps/backend/src/agent-state-store';
-import { AgentStatePersistence } from '../../../apps/backend/src/electron/backend/agent-state-persistence';
-import type { AgentStatePatch, AgentStatePort } from '../../../apps/backend/src/infra/agent-state-contract';
+import { AgentStatePersistence } from '../../../apps/backend/src/modules/agent/application/agent-state-persistence';
+import type { AgentStatePatch, AgentStatePort } from '../../../apps/backend/src/modules/agent/application/agent-state-port';
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { EvalInteractionScript, AssertSupportedEvalInitialState } from '../../../apps/backend/src/electron/backend/evaluation/eval-interaction-script';
-import { ParseEvalDataset } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
-import { DiagnoseDataset } from '../../../apps/backend/src/electron/backend/evaluation/dataset-validation';
-import { BrowserUserSimulator } from '../../../apps/backend/src/electron/backend/evaluation/browser-user-simulator';
+import { EvalInteractionScript, AssertSupportedEvalInitialState } from '../../../apps/backend/src/modules/evaluation/application/eval-interaction-script';
+import { ParseEvalDataset } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
+import { DiagnoseDataset } from '../../../apps/backend/src/modules/evaluation/adapters/dataset-validation';
+import { BrowserUserSimulator } from '../../../apps/backend/src/modules/evaluation/adapters/browser-user-simulator';
 
 const base = { id: 'script', category: '简历', input: { userMessage: '按回答编写' }, fixtures: {}, tags: [], expected: { requiredFacts: [], requiredBehaviors: [], forbiddenClaims: [], forbiddenBehaviors: [], referenceAnswer: '' } };
 describe('有序模拟用户脚本与不支持配置', () => {

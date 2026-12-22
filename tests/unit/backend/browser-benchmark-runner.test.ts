@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ failure: false, sent: [] as any[], runtimes: [] as any[] }));
-vi.mock('../../../apps/backend/src/electron/backend/agent-browser-runtime', async importOriginal => {
-  const actual = await importOriginal<typeof import('../../../apps/backend/src/electron/backend/agent-browser-runtime')>();
+vi.mock('../../../apps/backend/src/modules/browser/adapters/agent-browser-runtime', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../../apps/backend/src/modules/browser/adapters/agent-browser-runtime')>();
   return { ...actual, AgentBrowserRuntime: class {
     options: any;
     closeTaskTabs = true;
@@ -15,7 +15,7 @@ vi.mock('../../../apps/backend/src/electron/backend/agent-browser-runtime', asyn
     async Close() {}
   } };
 });
-vi.mock('../../../apps/backend/src/electron/backend/agent-host', () => ({ AgentHost: class {
+vi.mock('../../../apps/backend/src/modules/agent/adapters/agent-host', () => ({ AgentHost: class {
   options: any;
   constructor(options: any) { this.options = options; }
   async Send(input: any) {
@@ -40,9 +40,9 @@ vi.mock('../../../apps/backend/src/electron/backend/agent-host', () => ({ AgentH
   Cancel() {}
   async Close() { await this.options.browserRuntime.Close(); }
 } }));
-import { BrowserEvalRunner } from '../../../apps/backend/src/electron/backend/evaluation/browser-eval-runner';
-import { BuildApplicationBenchmarkDataset } from '../../../apps/backend/src/electron/backend/evaluation/career-portal-fixture';
-import { ParseEvalDataset } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
+import { BrowserEvalRunner } from '../../../apps/backend/src/modules/evaluation/adapters/browser-eval-runner';
+import { BuildApplicationBenchmarkDataset } from '../../../apps/backend/src/modules/evaluation/adapters/career-portal-fixture';
+import { ParseEvalDataset } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
 
 async function input(signal = new AbortController().signal) {
   const base = process.env.AVERY_TEST_OUTPUT_ROOT ?? tmpdir(); await mkdir(base, { recursive: true });

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ModelConfigurationService, ParseModelDirectory } from '../../../apps/backend/src/electron/backend/model-configuration-service';
+import { ModelConfigurationService, ParseModelDirectory } from '../../../apps/backend/src/modules/agent/adapters/model-configuration-service';
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });

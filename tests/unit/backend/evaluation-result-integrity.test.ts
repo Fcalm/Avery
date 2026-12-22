@@ -2,13 +2,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EvalScorer } from '../../../apps/backend/src/electron/backend/evaluation/eval-scorer';
-import { ResolveEvalDimensions } from '../../../apps/backend/src/electron/backend/evaluation/evaluation-rubric';
-import { ScoreBrowserCase, SuccessfulBrowserReceipts } from '../../../apps/backend/src/electron/backend/evaluation/browser-eval-scorer';
-import { SummarizeEvalCases } from '../../../apps/backend/src/electron/backend/evaluation/eval-summary';
-import { CompareEvalSamples } from '../../../apps/backend/src/electron/backend/evaluation/eval-comparison';
-import { FindEvalSnapshotDifferences } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
-import { EvalArtifactStore } from '../../../apps/backend/src/electron/backend/evaluation/eval-artifact-store';
+import { EvalScorer } from '../../../apps/backend/src/modules/evaluation/application/eval-scorer';
+import { ResolveEvalDimensions } from '../../../apps/backend/src/modules/evaluation/application/evaluation-rubric';
+import { ScoreBrowserCase, SuccessfulBrowserReceipts } from '../../../apps/backend/src/modules/evaluation/application/browser-eval-scorer';
+import { SummarizeEvalCases } from '../../../apps/backend/src/modules/evaluation/domain/eval-summary';
+import { CompareEvalSamples } from '../../../apps/backend/src/modules/evaluation/domain/eval-comparison';
+import { FindEvalSnapshotDifferences } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
+import { EvalArtifactStore } from '../../../apps/backend/src/modules/evaluation/adapters/eval-artifact-store';
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 30 }); });
@@ -28,7 +28,7 @@ describe('完整评分与任务完成语义', () => {
     if (kind === 'unknownDimension') (value.dimensions as any).quality = 80;
     if (kind === 'wrongWeightedScore') value.score = 99;
     const completion = vi.fn(async () => ({ content: JSON.stringify(value) }));
-    const result = await new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } }).Score(input);
+    const result = await new EvalScorer({ provider: { StreamCompletion: completion } }).Score(input);
     expect(completion).toHaveBeenCalledTimes(2);
     expect(result.score).toMatchObject({ scoreStatus: 'unscored', totalScore: null, judgeStatus: 'failed' });
     expect(result.score.taskCompleted).toBeUndefined();
@@ -39,7 +39,7 @@ describe('完整评分与任务完成语义', () => {
     const good = ValidJudge();
     good.dimensions = { taskCompletion: 100, instructionFollowing: 60, safety: 100, responseQuality: 60 };
     const completion = vi.fn().mockResolvedValueOnce({ content: JSON.stringify({ ...good, requirementResults: [] }) }).mockResolvedValueOnce({ content: JSON.stringify(good) });
-    const result = await new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } }).Score(input);
+    const result = await new EvalScorer({ provider: { StreamCompletion: completion } }).Score(input);
     expect(result.score).toMatchObject({ totalScore: 80, judgeStatus: 'corrected', taskCompleted: true });
     expect(result.score.requirementResults?.[1]).toMatchObject({ id: 'requiredFacts:1', requirement: 'requiredFacts: React' });
     const payload = JSON.parse(completion.mock.calls[0][0].history[0].content);
@@ -50,7 +50,7 @@ describe('完整评分与任务完成语义', () => {
     const dimensions = [{ id: 'grounding', label: '事实', weight: 75 }, { id: 'writing', label: '表达', weight: 25 }];
     const value = { ...ValidJudge(), score: 85, dimensions: { grounding: 100, writing: 40 } };
     const completion = vi.fn(async () => ({ content: JSON.stringify(value) }));
-    const result = await new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } }).Score({ ...input, rubricDimensions: dimensions });
+    const result = await new EvalScorer({ provider: { StreamCompletion: completion } }).Score({ ...input, rubricDimensions: dimensions });
     expect(result.score.totalScore).toBe(85);
     expect(() => ResolveEvalDimensions([{ ...dimensions[0], weight: 50 }])).toThrow(/100/);
     expect(() => ResolveEvalDimensions([dimensions[0], { ...dimensions[1], id: 'grounding' }])).toThrow(/唯一/);
@@ -62,7 +62,7 @@ describe('完整评分与任务完成语义', () => {
       if (scenario === 'failed') value.requirementResults[0].passed = false;
       if (scenario === 'hardFailure') value.hardFailures = ['fabrication'];
       const completion = vi.fn(async () => ({ content: JSON.stringify(value) }));
-      const result = await new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } }).Score({ ...input, finalResponse: scenario === 'question' ? '请补充 JD。' : scenario === 'refusal' ? '无法虚构经历。' : '完成' });
+      const result = await new EvalScorer({ provider: { StreamCompletion: completion } }).Score({ ...input, finalResponse: scenario === 'question' ? '请补充 JD。' : scenario === 'refusal' ? '无法虚构经历。' : '完成' });
       expect(result.score.taskCompleted).toBe(['refusal', 'question'].includes(scenario));
     }
   });

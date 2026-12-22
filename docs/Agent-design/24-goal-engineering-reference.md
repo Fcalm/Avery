@@ -45,7 +45,7 @@ Claude Code 的 `/goal` 将用户给出的完成条件绑定到当前会话，�
 - Kernel 在执行模型返回无工具调用的候选答复时调用审核。审核要求补齐缺口时继续当前 Run，遇到已授权操作的结果未知时保留核对门槛。Hook 所需的交付控制点已经存在于 Kernel，Host 负责 Goal 状态和持久化。
 - 当前配置为累计活跃 3 小时、执行与审核合计 2,000 万 Token（按供应商报告计量）、单次审核最多 3 分钟。现有 6 次审核上限与连续三次相同缺口停下来是额外约束。审核请求总预算取模型上下文窗口与 16,000 Token 中的较小值，包含最多 1,200 Token 的输出预算和 512 Token 的预留空间。
 
-代码 [Agent Host](../../apps/backend/src/electron/backend/agent-host.ts#L1848) · [Kernel 交付边界](../../packages/agent-core/src/kernel.ts#L578) · [审核器和预算](../../apps/backend/src/electron/backend/goal-review.ts#L11) · [原开发记录](../tmp/goal-mode-development.md)
+代码 [目标验收编排](../../apps/backend/src/modules/agent/application/agent-session-host.ts#L1702) · [Kernel 交付边界](../../packages/agent-core/src/kernel.ts#L578) · [审核用例](../../apps/backend/src/modules/agent/application/goal-review.ts#L111) · [预算规则](../../apps/backend/src/modules/agent/domain/goal-policy.ts#L26) · [原开发记录](../tmp/goal-mode-development.md)
 
 ### 最近会话复盘
 
@@ -58,7 +58,7 @@ Claude Code 的 `/goal` 将用户给出的完成条件绑定到当前会话，�
 | 11 月 16 日 22:48 | 用户说明浏览器已经连接。回复走普通发送路径，执行请求完成，Trace 无审核事件。 | Goal 等待与普通消息之间缺少可见的续跑归属。任务完成表述可能被误读为已经验收。 |
 | 11 月 17 日 15:59 | 「继续当前目标」作为用户消息落库。Goal 续跑启动了执行模型，用户在交付前停止运行，该次请求没有审核。 | 继续按钮实际携带 Goal 参数，入口缺少续跑前审核，且合成文案被写成用户正文。 |
 
-源码 [发送与 Goal 路由](../../src/features/assistant/pages/AssistantPage.tsx#L763) · [续跑与上下文注入](../../apps/backend/src/electron/backend/agent-host.ts#L2631) · [现有集成用例](../../tests/integration/agent/goal-mode.test.ts#L253)
+源码 [发送与 Goal 路由](../../src/features/assistant/pages/AssistantPage.tsx#L763) · [续跑与上下文注入](../../apps/backend/src/modules/agent/application/agent-session-host.ts#L2526) · [现有集成用例](../../tests/integration/agent/goal-mode.test.ts#L253)
 
 ## 3. 推荐的生命周期
 

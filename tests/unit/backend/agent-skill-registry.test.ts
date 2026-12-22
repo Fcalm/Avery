@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AgentSkillRegistry, ResolveDefaultSkillRoot } from '../../../apps/backend/src/electron/backend/agent-skill-registry';
+import { AgentSkillRegistry, ResolveDefaultSkillRoot } from '../../../apps/backend/src/modules/agent/adapters/agent-skill-registry';
 
 describe('AgentSkillRegistry', () => {
   const registry = new AgentSkillRegistry(join(process.cwd(), 'skills'));
@@ -15,9 +15,9 @@ describe('AgentSkillRegistry', () => {
     const resources = join(root, 'resources');
     await mkdir(resources);
     await writeFile(join(resources, 'app.asar'), 'fixture');
-    const packagedModule = join(resources, 'app.asar', 'node_modules', '@avery', 'backend', 'dist', 'electron', 'backend');
+    const packagedModule = join(resources, 'app.asar', 'node_modules', '@avery', 'backend', 'dist', 'modules', 'agent', 'adapters');
     expect(ResolveDefaultSkillRoot(packagedModule, resources)).toBe(join(resources, 'app.asar', 'skills'));
-    expect(ResolveDefaultSkillRoot(join(root, 'apps', 'backend', 'dist', 'electron', 'backend'), join(root, 'no-resources'))).toBe(join(root, 'skills'));
+    expect(ResolveDefaultSkillRoot(join(root, 'apps', 'backend', 'dist', 'modules', 'agent', 'adapters'), join(root, 'no-resources'))).toBe(join(root, 'skills'));
   });
 
   it('跳过没有 SKILL.md 的普通目录，但不掩盖已注册 Skill 的损坏 frontmatter', async () => {
@@ -43,7 +43,7 @@ describe('AgentSkillRegistry', () => {
     expect(index.role).toBe('user');
     expect(index.metadata).toMatchObject({ kind: 'skill_index', sessionRevision: 1 });
     expect(index.content).toContain('resume-tailoring');
-    expect(index.content).not.toContain('## 工作流程');
+    expect(index.content).not.toContain('## Workflow');
   });
 
   it('显式指令大小写不敏感，正文与清单资源分别加载', async () => {
@@ -56,7 +56,9 @@ describe('AgentSkillRegistry', () => {
     expect(matched?.manifest.id).toBe('resume-tailoring');
     expect(legacyMatched?.manifest.id).toBe('resume-tailoring');
     expect(main.message.role).toBe('user');
+    expect(main.message.content).toContain('Distinguish confirmed facts');
     expect(main.message.metadata).toMatchObject({ kind: 'loaded_skill', skillId: 'resume-tailoring' });
+    expect(resource.message.content).toContain('Resume tailoring review checklist');
     expect(resource.message.metadata).toMatchObject({ kind: 'loaded_skill_resource', resourcePath: 'references/review-checklist.md' });
     expect(() => registry.Load(snapshot, 'default', { skillId: 'resume-tailoring', resource: '../secret.md' })).toThrow(/invalid/i);
   });

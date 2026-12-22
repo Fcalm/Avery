@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CreateBackend } from '../../../apps/backend/src/router';
-import { AgentRunService } from '../../../apps/backend/src/electron/backend/services/agent-run-service';
+import { CreateBackend, MethodRoutes } from '../../../apps/backend/src/router';
+import { AgentRunService } from '../../../apps/backend/src/modules/agent/application/agent-run-service';
 
 /**
  * 读通道的业务参数必须原样到达服务方法：曾出现过 provider 参数在链路中丢失、
@@ -39,10 +39,10 @@ describe('Router 读通道参数转发', () => {
     expect(GetTraceEvents).toHaveBeenCalledWith('trace-1');
   });
 
-  it('应用服务门面暴露路由声明的全部方法：缺方法会让通道在运行时不可路由', async () => {
+  it('Agent 应用服务门面暴露实际路由表声明的全部 Agent 方法', () => {
     const facade = new AgentRunService({ agentHost: {} }) as unknown as Record<string, unknown>;
-    for (const method of ['GetModels', 'GetSessionScenes', 'GetProviderCatalog', 'GetStatus']) {
-      expect(typeof facade[method]).toBe('function');
+    for (const [channel, route] of Object.entries(MethodRoutes)) {
+      if (route.service === 'agent') expect(typeof facade[route.method], channel).toBe('function');
     }
   });
 });

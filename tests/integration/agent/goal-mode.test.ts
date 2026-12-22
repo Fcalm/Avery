@@ -2,8 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
-import { AgentRunService } from '../../../apps/backend/src/electron/backend/services/agent-run-service';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
+import { AgentRunService } from '../../../apps/backend/src/modules/agent/application/agent-run-service';
 import { CreateBackend } from '../../../apps/backend/src/router';
 import type { AgentStreamEvent, BrowserAutomationPort } from '../../../packages/agent-sdk/src';
 import { CreateConversationPresentation, GetConversationResult } from '../../../packages/agent-sdk/src';
@@ -72,13 +72,18 @@ describe('Goal 的生产 Host、Kernel、Provider 与持久化链路', () => {
       if (body.model === low.model) {
         expect(body.tools).toEqual([]);
         expect(body.thinking?.type === 'disabled' || body.reasoning_effort === 'low').toBe(true);
+        expect(body.messages[0].content).toContain('You are Avery’s goal reviewer.');
+        expect(body.messages[0].content).not.toMatch(/\p{Script=Han}/u);
         const request = JSON.parse(body.messages[1].content);
         expect(request).toMatchObject({ phase: 'stop', objective: goalInput.content,
           candidate: { id: 'candidate', text: reviews ? finalDraft : '背景：面向校园活动建立报名流程。' } });
         return Sse(verdict(reviews++ === 0 ? 'continue' : 'achieved'));
       }
       const feedback = body.messages.filter(message => message.content?.startsWith('<goal-review>'));
-      if (reviews) expect(feedback).toEqual([expect.objectContaining({ role: 'user', content: expect.stringContaining('补齐项目结果') })]);
+      if (reviews) {
+        expect(feedback).toEqual([expect.objectContaining({ role: 'user', content: expect.stringContaining('补齐项目结果') })]);
+        expect(feedback[0].content).toContain('<goal-review>Follow the original user goal');
+      }
       return Sse(reviews ? finalDraft : '背景：面向校园活动建立报名流程。');
     });
     try {
@@ -129,7 +134,7 @@ describe('Goal 的生产 Host、Kernel、Provider 与持久化链路', () => {
     } finally { await f.close(); }
   });
 
-  it('在原 Run 结算确认，观察超时及回读未通过后继续，审核完成后清理浏览器', async () => {
+  it.each([1, 2])('在原 Run 结算确认，观察连续超时 %i 次及回读未通过后继续，审核完成后清理浏览器', async (timeouts) => {
     let clicked = 0, snapshots = 0, validations = 0, reviews = 0;
     const calls: string[] = [];
     const browser: BrowserAutomationPort & { Close(): Promise<void>; CloseTask(): Promise<void> } = {
@@ -141,7 +146,7 @@ describe('Goal 的生产 Host、Kernel、Provider 与持久化链路', () => {
       async Execute({ proposal }) {
         calls.push(proposal.toolName);
         if (proposal.toolName === 'BrowserClick') clicked += 1;
-        if (proposal.toolName === 'BrowserSnapshot' && ++snapshots === 1) {
+        if (proposal.toolName === 'BrowserSnapshot' && ++snapshots <= timeouts) {
           throw Object.assign(new Error('The browser observation timed out.'), { code: 'BROWSER_COMMAND_TIMEOUT' });
         }
         if (proposal.toolName === 'BrowserValidateForm') {
@@ -165,10 +170,12 @@ describe('Goal 的生产 Host、Kernel、Provider 与持久化链路', () => {
       const has = (id: string) => body.messages.some(message => (message as { tool_call_id?: string }).tool_call_id === id);
       if (!has('confirmed')) return Sse('', { name: 'BrowserClick', id: 'confirmed', args: { ref: '@e1', pageRevision: 1 } });
       if (!has('observation')) return Sse('', { name: 'BrowserSnapshot', id: 'observation' });
-      if (!has('observation-retry')) {
+      if (timeouts === 2 && !has('observation-retry')) {
         expect(body.messages.find(message => (message as { tool_call_id?: string }).tool_call_id === 'observation')?.content).toContain('BROWSER_COMMAND_TIMEOUT');
         return Sse('', { name: 'BrowserSnapshot', id: 'observation-retry' });
       }
+      const observed = body.messages.find(message => (message as { tool_call_id?: string }).tool_call_id === (timeouts === 2 ? 'observation-retry' : 'observation'));
+      expect(JSON.parse(observed!.content)).toMatchObject({ ok: true, data: { pageRevision: 1 } });
       if (!has('validation')) return Sse('', { name: 'BrowserValidateForm', id: 'validation' });
       if (body.messages.some(message => message.content?.includes('<goal-review>')) && !has('validation2')) {
         return Sse('', { name: 'BrowserValidateForm', id: 'validation2' });
@@ -185,7 +192,8 @@ describe('Goal 的生产 Host、Kernel、Provider 与持久化链路', () => {
       expect(clicked).toBe(0);
       expect(calls).not.toContain('close');
       await f.host.RespondToInteraction({ kind: 'approval', requestId: goalInput.requestId, sessionId: goalInput.sessionId, interactionId: prompt!.confirmationId!, approved: true });
-      expect(calls).toEqual(['BrowserClick', 'BrowserSnapshot', 'BrowserSnapshot', 'BrowserValidateForm', 'BrowserValidateForm', 'close']);
+      expect(calls).toEqual(['BrowserClick', ...Array(timeouts + 1).fill('BrowserSnapshot'), 'BrowserValidateForm', 'BrowserValidateForm', 'close']);
+      expect(clicked).toBe(1);
       expect(f.events.filter(event => event.type === 'completed')).toHaveLength(1);
       expect((await f.host.GetSessionAssistantState(goalInput.sessionId)).goal).toMatchObject({ status: 'achieved', reviewCount: 2 });
     } finally { await f.close(); }
@@ -320,6 +328,8 @@ describe('Goal 的生产 Host、Kernel、Provider 与持久化链路', () => {
       await reopened.Send({ ...goalInput, requestId: 'goal-resumed', goal: 'continue', content: '项目结果已确认，请继续。' });
       expect(f.requests.map(request => request.model)).toEqual([high.model, low.model, low.model, high.model, low.model]);
       expect(f.requests[3].messages.filter(message => message.content?.startsWith('<goal-context>'))).toHaveLength(1);
+      expect(f.requests[0].messages.some(message => message.content?.includes('"modelCapabilities":'))).toBe(true);
+      expect(f.requests[3].messages.some(message => message.content?.includes('"modelCapabilities":'))).toBe(false);
       expect(f.requests[3].messages.filter(message => message.content === '项目结果已确认，请继续。')).toHaveLength(1);
       expect((await reopened.GetSessionAssistantState(goalInput.sessionId)).goal).toMatchObject({ status: 'achieved', requestId: 'goal-resumed', reviewCount: 3, reviewTokens: 360 });
       await reopened.Send({ ...goalInput, requestId: 'ordinary', goal: undefined, content: '普通对话' });

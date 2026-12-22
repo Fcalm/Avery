@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EvalService } from '../../../apps/backend/src/electron/backend/evaluation/eval-service';
-import { EvalArtifactStore } from '../../../apps/backend/src/electron/backend/evaluation/eval-artifact-store';
+import { EvalService } from '../../../apps/backend/src/modules/evaluation/adapters/eval-service';
+import { EvalArtifactStore } from '../../../apps/backend/src/modules/evaluation/adapters/eval-artifact-store';
 import { CreateObservabilityStoreClient } from '../../../apps/backend/src/infra/observability-store-client';
 
 const roots: string[] = [];

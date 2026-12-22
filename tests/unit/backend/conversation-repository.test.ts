@@ -3,12 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
-import { ConversationRepository } from '../../../apps/backend/src/electron/repositories/conversation-repository';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
+import { ConversationRepository } from '../../../apps/backend/src/modules/conversations/adapters/conversation-repository';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
 import { CreateDefaultModules } from '../../../packages/agent-modules-defaults/src/index';
 import type { AgentStreamEvent, ModelCompletion } from '../../../packages/agent-sdk/src/index';
 import { ApplyConversationActivity, CreateConversationPresentation } from '../../../packages/agent-sdk/src/conversation';
-import { AttachmentLifecycleService } from '../../../apps/backend/src/electron/backend/services/attachment-lifecycle-service';
+import { AttachmentLifecycleService } from '../../../apps/backend/src/modules/workspace/adapters/attachment-lifecycle-service';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');

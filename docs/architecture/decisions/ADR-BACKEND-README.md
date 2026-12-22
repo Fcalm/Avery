@@ -2,6 +2,8 @@
 
 本索引补充同目录的 Agent ADR。`ADR-BACKEND-*` 记录 Electron、Backend、数据与 Bridge 边界；状态为“已接受”的决策应由实现、测试和发布门禁共同执行。
 
+业务模块和依赖方向见[后端与 Agent 代码结构](../backend-modules.md)。
+
 | ADR | 状态 | 决策 |
 | --- | --- | --- |
 | [ADR-BACKEND-001](./ADR-BACKEND-001-main-backend-process-boundary.md) | 已接受 | Main 与 Backend Utility Process 职责分界 |

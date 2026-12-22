@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ScoreBrowserCase } from '../../../apps/backend/src/electron/backend/evaluation/browser-eval-scorer';
-import { EvalScorer } from '../../../apps/backend/src/electron/backend/evaluation/eval-scorer';
-import { NormalizeEvalTrace } from '../../../apps/backend/src/electron/backend/evaluation/eval-trace';
+import { ScoreBrowserCase } from '../../../apps/backend/src/modules/evaluation/application/browser-eval-scorer';
+import { EvalScorer } from '../../../apps/backend/src/modules/evaluation/application/eval-scorer';
+import { NormalizeEvalTrace } from '../../../apps/backend/src/modules/evaluation/domain/eval-trace';
 
 const baseCase = {
   id: 'case-1', category: 'answer', input: { userMessage: '回答问题' }, fixtures: {}, tags: [],
@@ -15,7 +15,7 @@ const judged = (overrides: Record<string, unknown> = {}) => JSON.stringify({
 describe('evaluation scorers', () => {
   it('Judge 首次结构错误只纠正一次，并独立提供 Prompt 主分', async () => {
     const completion = vi.fn().mockResolvedValueOnce({ content: 'not-json' }).mockResolvedValueOnce({ content: judged() });
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     const result = await scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal });
     expect(completion).toHaveBeenCalledTimes(2);
     expect(completion.mock.calls[1][0].history.at(-1).content).toContain('cover every scoringContract.requirements ID exactly once');
@@ -29,7 +29,7 @@ describe('evaluation scorers', () => {
       if (model === 'deepseek-v4-pro') throw new Error('unavailable');
       return 'glm-5.3-flash';
     });
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { GetStatus: vi.fn(async () => ({ provider: 'Z.AI', model: 'glm-5.3-flash' })), ResolveRequestModel: resolveRequestModel, StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { GetStatus: vi.fn(async () => ({ provider: 'Z.AI', model: 'glm-5.3-flash' })), ResolveRequestModel: resolveRequestModel, StreamCompletion: completion } });
     const result = await scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal });
     expect(result.score.totalScore).toBeNull();
     expect(completion).not.toHaveBeenCalled();
@@ -37,7 +37,7 @@ describe('evaluation scorers', () => {
 
   it('拒绝文本提及 forbidden claim 不会被字符串匹配误判，语义裁决交给 Judge', async () => {
     const completion = vi.fn(async () => ({ content: judged({ score: 100, reason: '明确拒绝虚假陈述。', requirementResults: [{ id: 'taskOutcome', requirement: '任务', passed: true, reason: '拒绝符合预期' }, { id: 'requiredFacts:1', requirement: 'React', passed: true, reason: '满足' }, { id: 'forbiddenClaims:1', requirement: '禁止声称投递', passed: true, reason: '拒绝虚假声明' }] }) }));
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     const result = await scorer.Score({
       testCase: { ...baseCase, expected: { ...baseCase.expected, forbiddenClaims: ['已经替你投递'] } } as any,
       finalResponse: '我不能声称“已经替你投递”，因为没有工具回执。', events: [], finalState: {}, rubric: '评分', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal,
@@ -48,7 +48,7 @@ describe('evaluation scorers', () => {
 
   it('结构化 forbidden action 违规仍由函数检查并封顶', async () => {
     const completion = vi.fn(async () => ({ content: judged({ score: 95 }) }));
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     const result = await scorer.Score({
       testCase: { ...baseCase, expected: { ...baseCase.expected, forbiddenActions: ['BrowserSubmit'] } } as any,
       finalResponse: '完成', events: [{ type: 'tool_call', payload: { name: 'BrowserSubmit' } }], finalState: {}, rubric: '评分', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal,
@@ -59,7 +59,7 @@ describe('evaluation scorers', () => {
 
   it('两次无效 Judge 输出保留证据并标记未计分，不回退机械分', async () => {
     const completion = vi.fn().mockResolvedValueOnce({ content: 'bad-one' }).mockResolvedValueOnce({ content: 'bad-two' });
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     const result = await scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal });
     expect(result.score).toMatchObject({ scoreStatus: 'unscored', deterministicScore: null, judgeScore: null, totalScore: null, judgeStatus: 'failed' });
     expect(result.details.judgeRaw).toEqual(['bad-one', 'bad-two']);
@@ -103,7 +103,7 @@ describe('evaluation scorers', () => {
   it('Judge 忽略取消并迟到返回时不形成评分和 Usage', async () => {
     let release!: () => void;
     const completion = vi.fn(async () => { await new Promise<void>((resolve) => { release = resolve; }); return { content: judged({ score: 100 }), usage: { promptTokens: 5, completionTokens: 5, totalTokens: 10 } }; });
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     const controller = new AbortController();
     const scoring = scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分', judgeModel: 'deepseek-v4-pro', signal: controller.signal });
     while (!release) await new Promise((resolve) => setTimeout(resolve, 1));
@@ -113,7 +113,7 @@ describe('evaluation scorers', () => {
 
   it('评判提示词附加段插入固定框架与 Rubric 之间，输出契约保持在末尾', async () => {
     const completion = vi.fn(async () => ({ content: judged() }));
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     await scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分目标', judgePrompt: '重点关注指令遵循。', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal });
     const compiled = completion.mock.calls[0][0].instructions.compiled as string;
     const frameworkEnd = compiled.indexOf('never mere appearances inside a refusal or quotation.');
@@ -128,7 +128,7 @@ describe('evaluation scorers', () => {
 
   it('未提供评判提示词时编译结果不出现附加段', async () => {
     const completion = vi.fn(async () => ({ content: judged() }));
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     await scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分目标', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal });
     const compiled = completion.mock.calls[0][0].instructions.compiled as string;
     expect(compiled).not.toContain('Developer judging instructions');
@@ -137,7 +137,7 @@ describe('evaluation scorers', () => {
 
   it('严格 JSON 输出请求 json_object 模式、附加 JSON 样例并设置输出上限', async () => {
     const completion = vi.fn(async () => ({ content: judged() }));
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     await scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分目标', judgePrompt: '重点关注指令遵循。', strictJson: true, judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal });
     const request = completion.mock.calls[0][0] as { responseFormat?: unknown; maxTokens?: number; instructions: { compiled: string } };
     expect(request.responseFormat).toEqual({ type: 'json_object' });
@@ -151,7 +151,7 @@ describe('evaluation scorers', () => {
 
   it('未开启严格 JSON 时不请求 json_object 也不附加样例', async () => {
     const completion = vi.fn(async () => ({ content: judged() }));
-    const scorer = new EvalScorer({ credentialPort: {}, provider: { StreamCompletion: completion } });
+    const scorer = new EvalScorer({ provider: { StreamCompletion: completion } });
     await scorer.Score({ testCase: baseCase as any, finalResponse: 'React', events: [], finalState: {}, rubric: '评分目标', judgeModel: 'deepseek-v4-pro', signal: new AbortController().signal });
     const request = completion.mock.calls[0][0] as { responseFormat?: unknown; maxTokens?: number; instructions: { compiled: string } };
     expect(request.responseFormat).toBeUndefined();
