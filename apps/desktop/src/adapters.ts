@@ -1,9 +1,9 @@
-import { BrowserWindow, dialog, safeStorage } from 'electron';
+import { BrowserWindow, dialog, safeStorage, shell } from 'electron';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, basename, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ExportResume, PreviewResumePdf, type ResumeExportInput } from './resume-export';
+import { ExportResume, GetResumeExportDirectory, PreviewResumePdf, type ResumeExportInput } from './resume-export';
 import { ResumeDocumentInputSchema } from '@avery/contracts';
 
 type WindowGetter = () => BrowserWindow | undefined;
@@ -77,6 +77,15 @@ export function CreateDesktopAdapters({ getWindow, userDataPath, executablePath 
     ExportResume: async ({ workspacePath, resume, format }: { workspacePath: string; resume: ResumeExportInput; format: 'html' | 'pdf' | 'docx' | 'png' }) => {
       const result = await ExportResume({ BrowserWindow, workspacePath, resume: ResumeDocumentInputSchema.parse(resume), format });
       return { fileName: result.fileName, exported: true };
+    },
+    /** 工作空间路径由 Backend 提供，界面无法指定要打开的任意路径。 */
+    OpenResumeExportDirectory: async ({ workspacePath }: { workspacePath: string }) => {
+      const directory = GetResumeExportDirectory(workspacePath);
+      try {
+        await mkdir(directory, { recursive: true });
+        if (!(await shell.openPath(directory))) return true;
+      } catch { /* 原生错误可能包含本机路径，仅向界面返回统一提示。 */ }
+      throw new Error('无法打开简历导出文件夹，请稍后重试。');
     },
     /** 仅供 Backend AgentHost 使用；Renderer 的导出 IPC 不返回物理路径。 */
     ExportResumeAsset: async ({ workspacePath, resume, format, assetId }: { workspacePath: string; resume: { name: string; summary: string; content: string }; format: 'pdf' | 'png'; assetId: string }) => {

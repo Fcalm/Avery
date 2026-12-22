@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentHost } from '../../../apps/backend/src/electron/backend/agent-host';
+import { AgentHost } from '../../../apps/backend/src/modules/agent/adapters/agent-host';
 import { ExportResume, PreviewResumePdf } from '../../../apps/desktop/src/resume-export';
 
 const roots: string[] = [];

@@ -2,31 +2,94 @@
 .resume-pdf-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
 .resume-pdf-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .resume-pdf-toolbar > :not(.resume-pdf-title) { flex-shrink: 0; }
+:is(.dw-drawer.is-resume, .rside) { --resume-preview-control-height: var(--button-height); }
 /* 侧栏和抽屉只让 PDF 视口滚动，编辑表单中的内嵌预览仍保持原来的高度限制。 */
-.resume-pdf-preview.is-fill { display: flex; flex: 1; flex-direction: column; min-height: 0; border: 0; border-radius: 0; }
-.resume-pdf-preview.is-fill .resume-pdf-toolbar { flex: none; }
+.resume-pdf-preview.is-fill { display: flex; flex: 1; flex-direction: column; min-height: 0; border: 0; border-radius: 0; background: var(--resume-preview-background, var(--panel)); container-type: inline-size; }
+.resume-pdf-preview.is-fill .resume-pdf-toolbar { flex: none; background: var(--panel); }
+.resume-pdf-preview.is-fill :is(.resume-pdf-title, .resume-pdf-zoom > button) {
+  height: var(--resume-preview-control-height);
+  border: var(--resume-preview-border-width, 1px) solid var(--resume-preview-border-color, var(--border));
+  border-radius: var(--r-control);
+  background: var(--panel);
+}
+.resume-pdf-preview.is-fill :is(.resume-pdf-title, .resume-pdf-zoom > button:not(:disabled, :focus-visible)) {
+  box-shadow: none;
+}
+.resume-pdf-preview.is-fill .resume-pdf-title { flex: 0 1 auto; padding-inline: 8px; line-height: calc(var(--resume-preview-control-height) - 2 * var(--resume-preview-border-width, 1px)); }
+.resume-pdf-preview.is-fill .resume-pdf-zoom .icon-btn { width: var(--resume-preview-control-height); }
+.resume-pdf-preview.is-fill .resume-pdf-fit { padding: 0 6px; }
+.resume-pdf-preview.is-fill .resume-pdf-zoom > button:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-2); }
 .resume-pdf-preview.is-fill .resume-pdf-viewport { flex: 1; min-height: 0; max-height: none; }
 .resume-pdf-preview.is-fill .resume-pdf-status { flex: 1; min-height: 0; }
 .rs-body.is-resume-preview, .dw-drawer.is-resume .dw-body.is-resume-preview { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.resume-preview-foot :is(.ghost-btn, .btn-accent) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; min-width: 0; padding: 0; }
+.dw-drawer.is-resume { --resume-preview-footer-height: calc(var(--resume-preview-control-height) + 25px); }
+.rside {
+  --resume-preview-footer-height: calc(var(--resume-preview-control-height) + 21px);
+  --resume-preview-background: #17171c;
+  --resume-preview-caption: #c4c4cc;
+  --resume-preview-border-width: 1.5px;
+  --resume-preview-border-color: var(--input-rest-border);
+}
+.rside .resume-pdf-preview.is-fill { border-radius: 0 0 24px 24px; }
+.rside .resume-pdf-preview:has(.resume-pdf-viewport) .resume-pdf-count { color: var(--resume-preview-caption); }
+.is-resume-preview:has(.resume-pdf-viewport) {
+  --resume-preview-toolbar-height: calc(var(--resume-preview-control-height) + 20px);
+  margin-bottom: calc(-1 * var(--resume-preview-footer-height));
+}
+.is-resume-preview .resume-pdf-preview.is-fill:has(.resume-pdf-viewport) { position: relative; }
+.is-resume-preview .resume-pdf-preview.is-fill:has(.resume-pdf-viewport) .resume-pdf-toolbar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: var(--resume-preview-toolbar-height);
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.is-resume-preview .resume-pdf-toolbar > :is(.resume-pdf-title, .resume-pdf-zoom) { pointer-events: auto; }
+.is-resume-preview .resume-pdf-preview.is-fill .resume-pdf-viewport {
+  padding-block: calc(12px + var(--resume-preview-toolbar-height)) calc(12px + var(--resume-preview-footer-height));
+  scroll-padding-block: var(--resume-preview-toolbar-height) var(--resume-preview-footer-height);
+}
+.is-resume-preview:has(.resume-pdf-viewport) + .resume-preview-foot {
+  position: relative;
+  z-index: 2;
+  height: var(--resume-preview-footer-height);
+  border-top-color: transparent;
+  background: transparent;
+  pointer-events: none;
+}
+.is-resume-preview:has(.resume-pdf-viewport) + .resume-preview-foot > * { pointer-events: auto; }
+.is-resume-preview:has(.resume-pdf-viewport) + .resume-preview-foot :is(.ghost-btn, .tb-txt-btn):not(:hover) { background: var(--panel); }
+.resume-preview-foot :is(.ghost-btn, .btn-accent) { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--resume-preview-control-height); height: var(--resume-preview-control-height); min-width: 0; padding: 0; }
+.resume-preview-foot .resume-set-current { border: 1px solid var(--border); }
 .resume-preview-foot .btn-txt { display: none; }
 .resume-preview-foot .menu-trigger:not(.rs-resource-version) { width: 32px; padding: 0; justify-content: center; }
 .resume-preview-foot .menu-trigger:not(.rs-resource-version) .chev { display: none; }
 .resume-preview-foot .resume-version-select { width: 64px; margin-left: auto; }
-.resume-preview-foot .resume-version-select .custom-select-trigger { height: 32px; min-height: 32px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.resume-preview-foot .resume-version-select .custom-select-trigger { height: var(--resume-preview-control-height); min-height: var(--resume-preview-control-height); padding: 0 8px; font-variant-numeric: tabular-nums; }
 .resume-pdf-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .resume-pdf-zoom { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.resume-pdf-zoom .icon-btn { width: 24px; height: 24px; }
-.resume-pdf-fit { min-width: 42px; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
+.resume-pdf-zoom .icon-btn { width:var(--icon-button-size); height:var(--icon-button-size); }
+.resume-pdf-fit { min-width: 42px; padding: 3px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
 .resume-pdf-fit:hover { background: var(--surface-2); }
-.resume-pdf-status { min-height: 120px; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 20px; font-size: 12px; color: var(--text-3); }
-.resume-pdf-status p { width: 100%; text-align: center; overflow-wrap: anywhere; }
-.resume-pdf-viewport { max-height: 68dvh; min-height: 180px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 12px; background: var(--surface-2); }
+.resume-pdf-status { min-height: 120px; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 20px; font-size: 12px; color: var(--resume-preview-caption, var(--text-3)); }
+.resume-pdf-status:has([role="alert"]) { flex-direction: column; flex-wrap: nowrap; gap: 16px; overflow: auto; justify-content: safe center; }
+.resume-pdf-status p { max-width: 42ch; margin: 0; line-height: 1.7; text-align: center; overflow-wrap: anywhere; }
+.resume-pdf-viewport { max-height: 68dvh; min-height: 180px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 12px; background: var(--resume-preview-background, var(--surface-2)); }
 .resume-pdf-page { width: var(--pdf-page-width, 100%); max-width: var(--pdf-page-max-width, 794px); margin: 0 auto 14px; }
+/* 按滚动容器外的预览宽度计算，让滚动槽落在右侧留白内。 */
+.resume-pdf-preview.is-fill .resume-pdf-viewport.is-fit { padding-inline: 0; overflow-x: hidden; }
+.resume-pdf-preview.is-fill .resume-pdf-viewport.is-fit .resume-pdf-page {
+  --resume-pdf-fit-inset: 16px;
+  width: calc(100cqi - 2 * var(--resume-pdf-fit-inset));
+  max-width: none;
+  margin-inline: var(--resume-pdf-fit-inset) 0;
+}
 .resume-pdf-page:last-child { margin-bottom: 0; }
-.resume-pdf-sheet { position: relative; width: 100%; aspect-ratio: 210 / 297; background: white; box-shadow: 0 2px 8px #18181b14; }
+.resume-pdf-sheet { position: relative; width: 100%; aspect-ratio: 210 / 297; background: white; box-shadow: none; outline: 1px solid var(--border); }
 .resume-pdf-sheet canvas { display: block; width: 100%; height: 100%; }
-.resume-pdf-page figcaption { padding-top: 8px; color: var(--text-3); text-align: center; font-size: 11px; line-height: 1.4; }
+.resume-pdf-page figcaption { padding-top: 8px; color: var(--resume-preview-caption, var(--text-3)); text-align: center; font-size: 11px; line-height: 1.4; }
 .resume-pdf-link { position: absolute; cursor: pointer; }
 .resume-pdf-link:hover { background: color-mix(in srgb, var(--brand-primary) 24%, transparent); }
 .resume-pdf-link:focus-visible { outline: 1px solid var(--accent); }

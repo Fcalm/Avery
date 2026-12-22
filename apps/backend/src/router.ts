@@ -162,6 +162,7 @@ export const MethodRoutes: Record<string, MethodRoute> = {
   'workspace:resume-revisions-restore': { service: 'resumes', method: 'RestoreResumeRevision' },
   'workspace:resume-revisions-delete': { service: 'resumes', method: 'DeleteResumeRevision' },
   'workspace:export-resume': { service: 'desktop', method: 'ExportResume' },
+  'workspace:open-resume-export-directory': { service: 'desktop', method: 'OpenResumeExportDirectory' },
   'workspace:preview-resume-pdf': { service: 'desktop', method: 'PreviewResumePdf' },
 };
 
@@ -354,6 +355,7 @@ export function CreateBackend(options: CreateBackendOptions) {
           args[0] = ParseJobQuery(args[0]);
         }
         if (channel === 'workspace:preview-resume-pdf' && !z.tuple([ResumeDocumentInputSchema]).safeParse(args).success) throw Object.assign(new Error('简历预览参数无效'), { code: 'VALIDATION_ERROR' });
+        if (channel === 'workspace:open-resume-export-directory' && args.length) throw Object.assign(new Error('打开简历导出文件夹不接受参数。'), { code: 'VALIDATION_ERROR' });
         if (writeSchema) {
           const parsed = writeSchema.safeParse(args);
           if (!parsed.success) {

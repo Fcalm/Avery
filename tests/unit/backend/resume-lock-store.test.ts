@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ResumeLockStore } from '../../../apps/backend/src/electron/backend/resume-lock-store';
+import { ResumeLockStore } from '../../../apps/backend/src/modules/resumes/application/resume-lock-store';
 
 describe('ResumeLockStore', () => {
   afterEach(() => vi.useRealTimers());

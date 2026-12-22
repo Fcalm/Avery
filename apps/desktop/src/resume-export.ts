@@ -77,8 +77,13 @@ export function CreateResumeHtml(resume: ResumeExportInput, fontFace = ''): stri
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     @page { size: A4; margin: 7mm 9mm; }
     ${fontFace}
+    @font-face {
+      font-family: "Avery Resume Songti";
+      src: local("SimSun"), local("Songti SC Regular"), local("NotoSerifCJKsc-Regular");
+      unicode-range: U+2E80-303F, U+31C0-31EF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF01-FF60, U+20000-2FA1F, U+30000-323AF;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; color: #172038; background: #fff; font: 10.5pt/1.4 "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+    body { margin: 0; color: #172038; background: #fff; font: 10.5pt/1.4 "Avery Resume Songti", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
     .resume-document { overflow-wrap: anywhere; }
     .resume-document-header { margin-bottom: 10pt; overflow: hidden; text-align: center; }
     .resume-document-identity { display: flex; flex-wrap: nowrap; align-items: baseline; justify-content: center; white-space: nowrap; }
@@ -116,16 +121,21 @@ export async function CreateDocxBuffer(resume: ResumeExportInput): Promise<Buffe
   const JSZip = (await import('jszip')).default;
   const zip = new JSZip();
   const content = resume.data ? ResumeDataToText(resume.data) : resume.content;
-  const paragraphs = [resume.name || '未命名简历', resume.summary || '', ...content.split(/\r?\n/)].map((line) => `<w:p><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`).join('');
+  const paragraphs = [resume.name || '未命名简历', resume.summary || '', ...content.split(/\r?\n/)].map((line) => `<w:p><w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/></w:rPr><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`).join('');
   zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
   zip.folder('_rels')?.file('.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
   zip.folder('word')?.file('document.xml', `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr/></w:body></w:document>`);
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
+/** 手动导出与打开文件夹共用同一个工作空间子目录。 */
+export function GetResumeExportDirectory(workspacePath: string): string {
+  return join(workspacePath, 'exports');
+}
+
 /** 导出窗口始终 sandbox；返回值只含文件名，物理路径不回流 Renderer。 */
 export async function ExportResume({ BrowserWindow, workspacePath, resume, format, outputDirectory, requireCompleteImage = false }: { BrowserWindow: BrowserWindowFactory; workspacePath: string; resume: ResumeExportInput; format: ExportFormat; outputDirectory?: string; requireCompleteImage?: boolean }): Promise<{ path: string; fileName: string }> {
   if (!ResumeExportFormats.includes(format)) throw new Error('Unsupported resume export format.');
-  const destinationDirectory = outputDirectory ?? join(workspacePath, 'exports');
+  const destinationDirectory = outputDirectory ?? GetResumeExportDirectory(workspacePath);
   await mkdir(destinationDirectory, { recursive: true });
   const fileName = `${SanitizeFileName(resume.name)}.${format}`;
   const outputPath = join(destinationDirectory, fileName);

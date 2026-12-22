@@ -30,7 +30,8 @@ describe('统一简历文档模板', () => {
     expect(html).toContain(CreateResumeDocumentMarkup(resume));
     expect(html).toContain('@page { size: A4;');
     expect(html).toContain('margin: 7mm 9mm');
-    expect(html).toContain('10.5pt/1.4 "Segoe UI Variable Text"');
+    expect(html).toContain('local("SimSun")');
+    expect(html).toContain('10.5pt/1.4 "Avery Resume Songti", "Segoe UI Variable Text"');
     expect(html).toContain('resume-document-section h2');
   });
 

@@ -193,6 +193,11 @@ export const platformClient = {
     RestoreResumeRevision: (resumeId: string, revisionId: string, expectedRevision?: number, options?: WriteCommandOptions) => CallBridge(() => RequireWorkspace().RestoreResumeRevision(resumeId, revisionId, expectedRevision, ResolveWriteOptions(options))),
     DeleteResumeRevision: (resumeId: string, revisionId: string, options?: WriteCommandOptions) => CallBridge(() => RequireWorkspace().DeleteResumeRevision(resumeId, revisionId, ResolveWriteOptions(options))),
     ExportResume: (resume: import('@avery/contracts').ResumeDocumentInput, format: 'html' | 'pdf' | 'docx' | 'png') => CallBridge(() => RequireWorkspace().ExportResume(resume, format)),
+    OpenResumeExportDirectory: () => CallBridge(() => {
+      const workspace = RequireWorkspace();
+      if (!workspace.OpenResumeExportDirectory) throw new AppError(ErrorCode.INTERNAL_ERROR, '请重启 Avery 后打开简历导出文件夹。');
+      return workspace.OpenResumeExportDirectory();
+    }),
     PreviewResumePdf: (resume: import('@avery/contracts').ResumeDocumentInput) => CallBridge(() => RequireWorkspace().PreviewResumePdf(resume)),
     Migrate: () => CallBridge(() => RequireWorkspace().Migrate()),
   },

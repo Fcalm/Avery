@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AgentResumePort } from '../../../apps/backend/src/electron/backend/agent-resume-port';
+import { AgentResumePort } from '../../../apps/backend/src/modules/resumes/application/agent-resume-port';
 
 describe('AgentResumePort', () => {
   it('简历索引不包含正文，指定 ID 读取才返回完整快照', async () => {

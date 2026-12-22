@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CreateEmptyResumeData, ResumeDataToText } from '@avery/contracts';
-import { ResumeRepository } from '../../../apps/backend/src/electron/repositories/resume-repository';
-import { ResumeDocumentFiles } from '../../../apps/backend/src/electron/repositories/resume-document-files';
+import { ResumeRepository } from '../../../apps/backend/src/modules/resumes/adapters/resume-repository';
+import { ResumeDocumentFiles } from '../../../apps/backend/src/modules/resumes/adapters/resume-document-files';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');

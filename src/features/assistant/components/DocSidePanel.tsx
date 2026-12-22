@@ -11,6 +11,7 @@ import { DownloadMarkdown, useConversationResource, type ConversationResourceSel
 import { useSidePanelResume } from '../useSidePanelResume';
 import type { ProfileCategory, ProfileItem, Resume } from '../../../types/domain';
 import { ResumeEditor } from '../../resume/components/ResumeEditor';
+import { ResumeExportDirectoryButton } from '../../resume/components/ResumeExportDirectoryButton';
 import type { ResumeDraft } from '../../resume/resumeDraft';
 import { ResumePdfPreview } from '../../resume/components/ResumePdfPreview';
 import { ExportResumeFile } from '../../resume/api/resumeQueries';
@@ -266,8 +267,7 @@ function DocSidePanelContent({ resourceSelection = null, onClearResourceSelectio
       <button className="icon-btn sm" type="button" disabled={editing} aria-label="重新选择类型" title="重新选择类型" onClick={() => { onClearResourceSelection?.(); SetSelection(null); SetOpenMenu(null); }}>
         <Icon name="arrow-left" size={14} />
       </button>
-      <Icon name={meta.icon} className="rs-kind" size={16} />
-      <span className="rs-kind-t">{meta.label}</span>
+      <span className="rs-kind-label"><Icon name={meta.icon} className="rs-kind" size={16} /><span className="rs-kind-t">{meta.label}</span></span>
     </>}{onClose && <button className="icon-btn sm rs-resource-close" type="button" aria-label="关闭资料侧栏" title="关闭资料侧栏" disabled={editing} onClick={onClose}><Icon name="close" size={17} /></button>}</header>
     {!meta ? <div className="rs-body"><div className="rs-pick">
       {(Object.keys(KindMeta) as SideKind[]).map((key) => <button className="rs-pick-btn" type="button" key={key} onClick={() => PickKind(key)}>
@@ -327,6 +327,7 @@ function DocSidePanelContent({ resourceSelection = null, onClearResourceSelectio
           </div>}
         </div>}
         {(displayedResume || profile || resource.view) && <button className="ghost-btn rs-resource-download" type="button" aria-label={downloadLabel} title={downloadLabel} onClick={DownloadDocument}><Icon name="download-simple" size={14} /></button>}
+        {selectedKind === 'resume' && displayedResume && !editing && <ResumeExportDirectoryButton />}
         {pickerMeta && <div className="menu-wrap" ref={menuWrapRef}>
           <button className="tb-txt-btn menu-trigger" type="button" disabled={editing} aria-label={pickerMeta.picker} title={pickerMeta.picker} aria-expanded={openMenu === 'documents'} aria-haspopup="true" aria-controls="rs-menu" onClick={() => SetOpenMenu((current) => current === 'documents' ? null : 'documents')}>
             <Icon name="list-bullets" size={14} />{selectedKind !== 'resume' && <span className="btn-txt">{pickerMeta.picker}</span>}<Icon name="chevron-down" className="chev" size={10} />

@@ -66,8 +66,8 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: () => ['profile'],
     },
     {
-      definition: CreateDefinition('ReadResume', 'Read the resume library progressively. Call with no resumeId to get an index without resume content or binding. Call again with one resumeId from that index to read its full content and bind it to this conversation. Tools that require a resume remain blocked until the second call succeeds.', {
-        type: 'object', properties: { resumeId: { type: 'string', minLength: 1, maxLength: 200 } }, additionalProperties: false,
+      definition: CreateDefinition('ReadResume', 'Read the resume index or a specific resume, binding the specific resume to the current conversation. Use to select, inspect or operate on a resume.', {
+        type: 'object', properties: { resumeId: { type: 'string', minLength: 1, maxLength: 200, description: 'Omit for the index. Use an index resumeId to read full content and bind it.' } }, additionalProperties: false,
       }),
       timeoutMs: 10000,
       // 指定 resumeId 的调用会更新会话绑定；统一串行可避免同批读取多份简历时绑定结果竞态。
@@ -78,7 +78,13 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: (input) => [input?.resumeId ? `resume:${String(input.resumeId)}` : 'resume:index'],
     },
     {
-      definition: CreateDefinition('CreateResume', 'Create a new resume in the structured editor from user-provided facts. Submit data, not Markdown content. Ask the user for missing required facts before calling. github and work.project may be empty strings; unused groups may be empty arrays. Up to 3 groups per category and 1–5 descriptions/items per group. Only use after the user has clearly requested a new resume.', { type: 'object', properties: { name: { type: 'string' }, data: AgentResumeDataParameters, reason: { type: 'string' } }, required: ['name', 'data', 'reason'], additionalProperties: false }),
+      definition: CreateDefinition('CreateResume', 'Create a new resume from user-provided facts. Use when the user explicitly requests a new resume and the required information is available.', {
+        type: 'object', properties: {
+          name: { type: 'string', minLength: 1, maxLength: 200 },
+          data: { ...AgentResumeDataParameters, description: 'Complete structured resume using known facts. Unused record groups may be [].' },
+          reason: { type: 'string', minLength: 1, maxLength: 1000, description: 'User-facing reason for this creation.' },
+        }, required: ['name', 'data', 'reason'], additionalProperties: false,
+      }),
       timeoutMs: 10000,
       isConcurrencySafe: false,
       sideEffect: 'local_write',
@@ -88,7 +94,14 @@ function BuildRegistry(): RegisteredAgentTool[] {
       resourceKeys: () => ['resume:new'],
     },
     {
-      definition: CreateDefinition('UpdateResume', 'Update the resume loaded and bound by ReadResume({resumeId}). For a structured resume submit the full revised data, preserving unrelated fields. data also converts a legacy resume to the new editor. content is only for legacy resumes without structured data. Submit exactly one of data or content. Ask for missing facts; never invent them.', { type: 'object', properties: { resumeId: { type: 'string' }, data: AgentResumeDataParameters, content: { type: 'string' }, reason: { type: 'string' } }, required: ['resumeId', 'reason'], oneOf: [{ required: ['data'] }, { required: ['content'] }], additionalProperties: false }),
+      definition: CreateDefinition('UpdateResume', 'Save the complete revised content of the bound resume, preserving unrelated information. Use when the user requests changes to an existing resume, after binding it with ReadResume.', {
+        type: 'object', properties: {
+          resumeId: { type: 'string', minLength: 1, maxLength: 200, description: 'The resumeId currently bound by ReadResume.' },
+          data: { ...AgentResumeDataParameters, description: 'Complete revised structured data. Include every field and record to keep.' },
+          content: { type: 'string', minLength: 1, maxLength: 100000, description: 'Full replacement text for a legacy resume. Mutually exclusive with data.' },
+          reason: { type: 'string', minLength: 1, maxLength: 1000, description: 'User-facing reason for this change.' },
+        }, required: ['resumeId', 'reason'], oneOf: [{ required: ['data'] }, { required: ['content'] }], additionalProperties: false,
+      }),
       timeoutMs: 10000,
       isConcurrencySafe: false,
       sideEffect: 'local_write',

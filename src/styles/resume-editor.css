@@ -15,7 +15,7 @@
 .rse-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .rse-field label { width: fit-content; color: var(--text-2); font-size: 12px; }
 .rse-field input, .rse-field textarea { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: var(--r-control); padding: 9px 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; }
-.rse-field textarea { resize: vertical; min-height: 76px; }
+.rse-field textarea { --textarea-preferred-min-height:76px; resize: none; min-height: 76px; }
 .rse-field input:focus, .rse-field textarea:focus { outline: none; background: var(--surface-2); box-shadow: none; }
 .rse-required, .rse-error, .rse-error-summary { color: var(--danger, #bf3e3e); }
 .rse-optional { color: var(--text-3); font-size: 11px; margin-left: 6px; }

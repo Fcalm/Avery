@@ -58,7 +58,7 @@ app.whenReady().then(async () => {
           const viewport = page.getViewport({ scale: 1.5 });
           const canvas = document.getElementById('page'); canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
           await page.render({ canvas, viewport }).promise;
-          const text = (await page.getTextContent()).items.filter(item => 'str' in item).map(item => item.str).join(' ');
+          const text = (await page.getTextContent()).items.filter(item => 'str' in item).map(item => item.str + (item.hasEOL ? '\\n' : '')).join('');
           const links = (await page.getAnnotations()).filter(item => item.subtype === 'Link').map(item => item.url);
           return { pages: pdf.numPages, text, links, png: canvas.toDataURL('image/png').split(',')[1] };
         } finally { await loaded.Destroy(); }

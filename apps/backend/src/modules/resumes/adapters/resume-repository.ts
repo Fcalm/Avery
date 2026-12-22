@@ -1,5 +1,5 @@
-import { GetNow, CreateId, WriteAudit, AssertRevision } from './helpers';
-import { NormalizeEpochMs } from './enum-map';
+import { GetNow, CreateId, WriteAudit, AssertRevision } from '../../../infra/sqlite/helpers';
+import { NormalizeEpochMs } from '../../../infra/sqlite/enum-map';
 import { GetResumeData, ReconcileResumeText, ResumeDataSchema, ResumeDataToText, ValidateResumeData } from '@avery/contracts';
 import { ResumeDocumentFiles } from './resume-document-files';
 

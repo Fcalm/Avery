@@ -15,7 +15,9 @@ export function ResumePdfPreview({ resume, fill = false }: { resume: ResumeDocum
   const [zoom, SetZoom] = useState<number | 'fit'>('fit');
   const viewportRef = useRef<HTMLDivElement>(null);
   function ChangeZoom(direction: 1 | -1) {
-    const current = zoom === 'fit' ? Math.min(1, ((viewportRef.current?.clientWidth ?? 818) - 24) / 794) : zoom;
+    const current = zoom === 'fit'
+      ? (viewportRef.current?.querySelector('.resume-pdf-page')?.getBoundingClientRect().width ?? 794) / 794
+      : zoom;
     const stops = [.25, .5, .75, 1, 1.25, 1.5, 2];
     SetZoom(direction === 1 ? stops.find((value) => value > current + .01) ?? 2 : [...stops].reverse().find((value) => value < current - .01) ?? .25);
   }
@@ -45,7 +47,7 @@ export function ResumePdfPreview({ resume, fill = false }: { resume: ResumeDocum
     <div className="resume-pdf-toolbar"><span className="resume-pdf-title" data-native-title="true" title={resume.name}>{resume.name}</span>{document && <div className="resume-pdf-zoom"><button className="icon-btn" type="button" aria-label="缩小 PDF" disabled={zoom === .25} onClick={() => ChangeZoom(-1)}><Icon name="window-minimize" size={12} /></button><button className="resume-pdf-fit" type="button" title="适应宽度" onClick={() => SetZoom('fit')}>{zoom === 'fit' ? '适宽' : `${Math.round(zoom * 100)}%`}</button><button className="icon-btn" type="button" aria-label="放大 PDF" disabled={zoom === 2} onClick={() => ChangeZoom(1)}><Icon name="plus" size={12} /></button></div>}<span className="resume-pdf-count" role="status">{document ? `共 ${document.numPages} 页` : current?.error ? '生成失败' : '正在生成…'}</span></div>
     {current?.error ? <div className="resume-pdf-status"><p role="alert">{current.error}</p><button className="ghost-btn" type="button" onClick={() => { SetState({ key: '' }); SetRetry((value) => value + 1); }}><Icon name="refresh" size={14} />重新生成</button></div>
       : !document ? <div className="resume-pdf-status" role="status"><Icon name="loading" className="spin" size={18} />正在生成 PDF 预览</div>
-        : <div className="resume-pdf-viewport" ref={viewportRef} style={{ '--pdf-page-width': zoom === 'fit' ? '100%' : `${794 * zoom}px`, '--pdf-page-max-width': zoom === 'fit' ? '794px' : 'none' } as import('react').CSSProperties} tabIndex={0} aria-label={`简历 PDF，共 ${document.numPages} 页`}>{Array.from({ length: document.numPages }, (_, i) => <PdfPage key={`${document.fingerprints[0]}-${i}`} document={document} number={i + 1} />)}</div>}
+        : <div className={`resume-pdf-viewport${zoom === 'fit' ? ' is-fit' : ''}`} ref={viewportRef} style={{ '--pdf-page-width': zoom === 'fit' ? '100%' : `${794 * zoom}px`, '--pdf-page-max-width': zoom === 'fit' ? '794px' : 'none' } as import('react').CSSProperties} tabIndex={0} aria-label={`简历 PDF，共 ${document.numPages} 页`}>{Array.from({ length: document.numPages }, (_, i) => <PdfPage key={`${document.fingerprints[0]}-${i}`} document={document} number={i + 1} />)}</div>}
   </section>;
 }
 

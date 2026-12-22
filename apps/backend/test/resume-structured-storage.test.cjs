@@ -8,7 +8,7 @@ const { CreateBackend } = require('../dist/router.js');
 const { CreateEmptyResumeData, ResumeDataToText } = require('../../../packages/contracts/dist/index.js');
 const { CreateToolsModule } = require('../../../packages/agent-modules-defaults/dist/tools.js');
 const { CreateInteractionModule } = require('../../../packages/agent-modules-defaults/dist/interaction.js');
-const { AgentResumePort } = require('../dist/electron/backend/agent-resume-port.js');
+const { AgentResumePort } = require('../dist/modules/resumes/application/agent-resume-port.js');
 
 // 通过生产 IPC 校验和业务 Worker 操作隔离工作空间，不打开用户数据库。
 test('结构化简历经 IPC 保存并写入独立 JSON，重启后切换模板保持数据和版本', async () => {

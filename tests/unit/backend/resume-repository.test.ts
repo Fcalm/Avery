@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import { ResumeRepository } from '../../../apps/backend/src/electron/repositories/resume-repository';
+import { ResumeRepository } from '../../../apps/backend/src/modules/resumes/adapters/resume-repository';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');

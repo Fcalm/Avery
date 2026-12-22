@@ -1,7 +1,7 @@
-# 简历定向优化复核清单
+# Resume tailoring review checklist
 
-- 核心关键词是否自然覆盖，而非机械堆砌。
-- 每条经历是否说明行动、对象和结果。
-- 公司、证书、学校、日期等硬事实是否来自用户资料；候选补全是否带【待确认】。
-- 是否保留用户原有的重要事实，没有为了岗位匹配删除关键背景。
-- 最终回复是否区分已完成修改、待确认内容和建议动作。
+- Include relevant keywords naturally and avoid keyword stuffing.
+- Make each experience clear about the action, its subject, and its outcome.
+- Verify companies, certificates, schools, and dates against user materials. Check that suggested additions carry the literal marker `【待确认】`.
+- Retain important facts and context from the original resume while tailoring it to the role.
+- Distinguish completed edits, items awaiting confirmation, and suggested actions in the final response.
