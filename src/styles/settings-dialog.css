@@ -58,11 +58,10 @@
 .settings-dialog-tab:hover, .settings-dialog-tab:focus-visible { background: var(--nav-hover-bg); color: var(--text); outline: none; box-shadow: none; }
 .settings-dialog-tab[aria-current] { background: transparent; color: var(--text); }
 .settings-dialog-no-results { margin: 6px 10px; color: var(--text-3); font-size: 12px; }
-/* 分类标题和分组标题共享同一滚动容器，分组到末尾时自然交接。 */
 .settings-dialog-content {
   min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   isolation: isolate; container-type: size; scrollbar-gutter: stable;
-  scroll-padding-top: calc(var(--settings-header) + 76px);
+  scroll-padding-top: var(--settings-header);
   animation: settingsContentIn .18s var(--ease);
 }
 @keyframes settingsContentIn { from { opacity: .35; } to { opacity: 1; } }
@@ -79,7 +78,7 @@
   border: 0; border-radius: 20px; background: var(--panel);
 }
 .settings-dialog .set-root .gn-card + .gn-card { margin-top: 14px; }
-.settings-dialog :is(.gn-cap,.set-d-head,.archive-table th) {
+.settings-dialog .archive-table th {
   position: sticky; top: var(--settings-header); z-index: 2;
 }
 .settings-dialog .gn-cap {
