@@ -128,6 +128,19 @@ describe('隔离的白色通知页面', () => {
     expect(html).not.toContain('Phosphor');
   });
 
+  it('高风险确认在可滚动的详情之外显示警示，普通确认保留盾牌', () => {
+    const approval = (risk: string) => TaskNotificationHtml({
+      title: '提交申请', nonce: 'test',
+      interaction: { kind: 'approval', id: 'submit', summary: '提交填写的表单', risk },
+    });
+    const high = approval('high').split('<div id="details">')[0];
+    expect(high).toContain('高风险操作');
+    expect(high).toContain('data-icon="triangle-alert"');
+    const normal = approval('low');
+    expect(normal).toContain('data-icon="shield-check"');
+    expect(normal).not.toContain('高风险操作');
+  });
+
   it('问答模板中来自模型的脚本结束标签不会逃逸，内嵌脚本可以正确解析', () => {
     const html = TaskNotificationHtml({ title: '问答', nonce: 'test', interaction: { kind: 'question', id: 'questions', questions: [{ id: 'q', question: '</script><script>alert(1)</script>', options: ['其他'] }] } });
     expect(html).not.toContain('</script><script>alert(1)');
