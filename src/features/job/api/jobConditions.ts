@@ -20,6 +20,7 @@ export interface JobConditionGroup {
 }
 
 export const JobCityMaxLength = 100;
+export const JobScoreThresholds = [60, 70, 80, 90] as const;
 
 export const JobCityOptions: JobConditionOption[] = [
   { value: 'any', label: '不限' }, { value: '北京', label: '北京' }, { value: '上海', label: '上海' },
@@ -38,7 +39,7 @@ export const JobConditionGroups: JobConditionGroup[] = [
     { value: 'campus_recruitment', label: '校招' }, { value: 'social_recruitment', label: '社招' },
   ] },
   { key: 'score', label: '匹配分', options: [
-    { value: 'any', label: '不限' }, ...[60, 70, 80, 90].map(score => ({ value: String(score), label: score + ' 分及以上' })),
+    { value: 'any', label: '不限' }, ...JobScoreThresholds.map(score => ({ value: String(score), label: score + ' 分及以上' })),
   ] },
   { key: 'salary', label: '薪资', options: [
     { value: 'any', label: '不限' }, { value: '15k', label: '15k 以上' },

@@ -9,7 +9,7 @@ import { platformClient, Unwrap } from '../../../shared/platform/platformClient'
 import { ChannelLabel, FormatDateTime, FormatRelativeTime, FromDateTimeLocalValue, JobSeekingTypeLabel, ToDateTimeLocalValue } from '../../../shared/utils/format';
 import { CreateEntityId } from '../../workspace/api/workspaceData';
 import { useDeleteJobs, useJobLibraryQuery, useJobLibraryViewCounts, useJobs, useSetJobFavorite, useUpsertJob } from '../api/jobQueries';
-import { BuildJobLibraryQuery, DefaultJobConditions, GetJobConditionValues, JobCityMaxLength, JobCityOptions, JobConditionGroups, LoadJobConditions, SaveJobConditions, ToggleJobCondition, type JobConditionKey, type JobConditions } from '../api/jobConditions';
+import { BuildJobLibraryQuery, DefaultJobConditions, GetJobConditionValues, JobCityMaxLength, JobCityOptions, JobConditionGroups, JobScoreThresholds, LoadJobConditions, SaveJobConditions, ToggleJobCondition, type JobConditionKey, type JobConditions } from '../api/jobConditions';
 import { JobCollectionPanel } from '../components/JobCollectionPanel';
 import { useJobCollection } from '../api/jobCollection';
 import { GetJobFormErrors } from '../jobForm';
@@ -44,6 +44,29 @@ const JobViews: Array<{ value: JobLibraryView; label: string }> = [
   { value: 'pending', label: '未投递' }, { value: 'applied', label: '已投递' },
 ];
 const EmptyJobs: Job[] = [];
+
+function JobRowScore({ score }: { score?: number }) {
+  if (score == null) return <span className="jr-unscored">未评分</span>;
+  const band = JobScoreThresholds.filter(min => score >= min).length;
+  const [yellowThreshold, , greenThreshold] = JobScoreThresholds;
+  return <span className="jr-score" data-band={band}>
+    <span className="visually-hidden">匹配分</span>{score}
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <rect x="0" y="11" width="4.5" height="7" rx="2" fill="#f17065" />
+      <rect x="6.75" y="6" width="4.5" height="12" rx="2" fill={score >= yellowThreshold ? '#f4bd3d' : undefined} />
+      <rect x="13.5" y="0" width="4.5" height="18" rx="2" fill={score >= greenThreshold ? '#36b782' : undefined} />
+    </svg>
+  </span>;
+}
+
+function JobRowSalary({ salary }: Pick<Job, 'salary'>) {
+  const text = salary?.trim() || '薪资面议';
+  const detail = text.match(/(?:·.+|(?:万元?|元)\s*[/／]\s*[年月天日时])$/)?.[0];
+  return <span className="jr-cell jr-salary" title={text}>
+    <span>{detail ? text.slice(0, -detail.length) : text}</span>
+    {detail && <small>{detail.replace(/^·/, '')}</small>}
+  </span>;
+}
 
 /** 原生复选框保留键盘操作，视觉使用空心/实心圆；半选状态单独提示。 */
 function JobSelection({ checked, mixed = false, disabled, label, showLabel = false, onChange }: {
@@ -344,34 +367,35 @@ function JobsPage({ onGoAssistant }: { onGoAssistant: () => void }) {
           </div>}
 
           <div className="job-table-head" aria-hidden="true">
-            <span>岗位 / 企业</span><span>薪资 / 匹配</span><span>学历 / 经验</span><span>来源 / 入库</span><span />
+            <span /><span>岗位 / 企业</span><span>薪资</span><span>学历 / 经验</span><span>来源 / 入库</span><span>匹配分</span>
           </div>
           <div className="jrows" inert={filterOpen}>
             {jobQuery.isError ? <div className="jrow-empty" role="alert">岗位查询失败：{jobQuery.error.message}<button className="ghost-btn" type="button" onClick={() => void jobQuery.refetch()}>重试</button></div> : filtered.length
               ? filtered.map((job) => <div key={job.id} className={`jrow${selectedJob?.id === job.id ? ' active' : ''}`}>
                 {selecting && <JobSelection checked={checkedIds.has(job.id)} disabled={deleteJobs.isPending} label={`选择岗位：${job.company} · ${job.title}`} onChange={() => ToggleJob(job.id)} />}
                 <button className="jrow-open" type="button" aria-pressed={selectedJob?.id === job.id} onClick={() => setSelectedJobId(job.id)}>
-                  <span className="jr-position">
-                    <span className="company-initial" aria-hidden="true" data-color={(job.company.codePointAt(0) ?? 0) % 4}>{Array.from(job.company)[0]?.toUpperCase() || <Icon name="building-office" size={17} />}</span>
+                  <span className="jr-logo" data-channel={job.channel} aria-hidden="true">
+                    {job.channel === 'boss_zhipin'
+                      ? <img src="./assets/boss-zhipin.jpg" alt="" />
+                      : <Icon name={job.channel === 'company_website' ? 'building-office' : 'browser'} size={21} />}
+                  </span>
+                  <span className="jr-cell jr-position">
+                    <strong title={job.title}>{job.title}</strong>
+                    <small title={job.company}>{job.company}</small>
+                  </span>
+                  <JobRowSalary salary={job.salary} />
+                  <span className="jr-meta">
                     <span className="jr-cell">
-                      <strong title={job.title}>{job.title}</strong>
-                      <small title={[job.company, job.city].filter(Boolean).join(' · ')}>{[job.company, job.city].filter(Boolean).join(' · ')}</small>
+                      <span title={job.education}>{job.education || '学历未记录'}</span>
+                      <small title={job.experience}>{job.experience || '经验不限'}</small>
+                    </span>
+                    <span className="jr-cell">
+                      <span>{ChannelLabel[job.channel]}</span>
+                      <small title={FormatDateTime(job.createdAt)}>{job.createdAt ? FormatRelativeTime(job.createdAt) : '时间未记录'}</small>
                     </span>
                   </span>
-                  <span className="jr-cell">
-                    <span className="jr-salary" title={job.salary || '薪资面议'}>{job.salary || '薪资面议'}</span>
-                    <small className={job.assessment ? 'jr-score' : ''}>{job.assessment ? `匹配 ${job.assessment.matchScore} 分` : '未评分'}</small>
-                  </span>
-                  <span className="jr-cell">
-                    <span title={job.education}>{job.education || '学历未记录'}</span>
-                    <small title={job.experience}>{job.experience || '经验不限'}</small>
-                  </span>
-                  <span className="jr-cell">
-                    <span>{ChannelLabel[job.channel]}</span>
-                    <small title={FormatDateTime(job.createdAt)}>{job.createdAt ? `${FormatRelativeTime(job.createdAt)}入库` : '时间未记录'}</small>
-                  </span>
-                  <span className="jr-favorite">{job.favorite && <Icon name="bookmark" size={16} weight="fill" />}</span>
-                  {job.favorite && <span className="visually-hidden">已收藏</span>}
+                  <JobRowScore score={job.assessment?.matchScore} />
+                  {job.favorite && <span className="jr-favorite"><span className="visually-hidden">已收藏</span></span>}
                 </button>
               </div>)
               : <div className="jrow-empty">{jobQuery.isPending ? '正在加载岗位…' : '没有匹配的岗位。可清空筛选，或手动添加、采集岗位。'}</div>}
